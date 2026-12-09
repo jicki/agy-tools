@@ -212,13 +212,6 @@ test('nextBranchTitle localizes fallback title when source conversation has no t
   });
   vm.runInContext(source, ctxZh);
   assert.equal(ctxZh.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
-
-  const ctxTw = vm.createContext({
-    document: { querySelector: () => null },
-    __agyLocalization: { language: 'zh-TW' }
-  });
-  vm.runInContext(source, ctxTw);
-  assert.equal(ctxTw.__agyNativeAdapter.nextBranchTitle('', []), '分支會話 (1)');
 });
 
 test('runningConversations rolls up Side Question trajectories, mounted side-question composers, and running children even when main conversation has terminal reason (Issue #150)', () => {

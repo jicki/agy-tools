@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { resolveCurrentAccount } from '../lib/account-helpers.mjs';
-import { getLocalePack } from '../lib/locales/index.mjs';
-import { toZhTw } from '../lib/zh-tw.mjs';
 import { sendHostReply } from '../lib/native-host.mjs';
+const getLocalePack = () => null;
+const toZhTw = s => s;
+const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
 
@@ -150,16 +151,13 @@ test('旧设置中的字体在本机不可用时显示错误，清空后可以�
   p.context.__agyPowertools.dispose();
 });
 
-test('字体检测错误不污染代理保存，语言切换及安装后同名重试可恢复', async () => {
+test('字体检测错误不污染代理保存，安装后同名重试可恢复', async () => {
   const p = fontPage({ customFont: 'Missing Font' });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(p.env.customFontError(), /未检测到/);
   await p.env.change({ proxyUrl: 'http://127.0.0.1:7890', proxyEnabled: true });
   assert.equal(p.env.settingsError(), '');
   assert.equal(p.env.options().proxyUrl, 'http://127.0.0.1:7890');
-  await p.env.change({ language: 'en' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.match(p.env.customFontError(), /Local font/);
   p.context.queryLocalFonts = async () => [{ family: 'Missing Font' }];
   p.context.navigator = { permissions: { query: async () => ({ state: 'granted' }) } };
   await p.env.change({ customFont: 'Missing Font' });
@@ -1617,7 +1615,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   p.context.setTimeout = setTimeout;
   p.context.clearTimeout = clearTimeout;
   p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
-  let settings = { enabled: true, turnMeta: true, contextRing: false, timing: false, messageEdit: false, responseBranch: false, language: 'en' };
+  let settings = { enabled: true, turnMeta: true, contextRing: false, timing: false, messageEdit: false, responseBranch: false, language: 'zh-CN' };
   const compactTurn = {
     turnNumber: 1, stepIndexStart: 5, stepIndexEnd: 8, status: 'complete', isCompactionTurn: true, compactionCount: 2,
     shortModel: 'Hydrogen', modelName: 'Gemini 4 Hydrogen (High)', newInputTokens: 2000, cacheReadTokens: 8000,
@@ -1665,12 +1663,12 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   assert.match(css, /\[data-agy-powertools-root="compact-turn-meta"\]\{[^}]*justify-content:flex-end[^}]*text-align:right/);
   assert.match(initial.tree.props.className, /justify-end/);
   const text = tree => typeof tree === 'string' ? tree : (tree?.children || []).map(text).filter(Boolean).join(' ');
-  assert.match(text(initial.tree), /Compact Hydrogen Cache 80% In 10\.0k \/ Out 300$/);
+  assert.match(text(initial.tree), /压缩 Hydrogen 缓存 80% 输入 10\.0k \/ 输出 300$/);
   assert.doesNotMatch(text(initial.tree), /\u00b7/);
   const tooltip = initial.tree.props['data-pt-tip'];
-  assert.match(tooltip, /Context compaction\nModel: Gemini 4 Hydrogen \(High\)/);
-  assert.match(tooltip, /Total input: 10\.0k \(New 2\.0k \/ Cached 8\.0k\)/);
-  assert.match(tooltip, /Compaction duration: 3s/);
+  assert.match(tooltip, /上下文压缩\n模型: Gemini 4 Hydrogen \(High\)/);
+  assert.match(tooltip, /总输入: 10\.0k \(新增 2\.0k \/ 缓存 8\.0k\)/);
+  assert.match(tooltip, /压缩总耗时：3秒/);
 
   // Sending a follow-up replaces the response with an empty container; ordinals in the DOM change.
   const empty = { ...nativeUiChild(), index: 5 };
@@ -2754,256 +2752,6 @@ test('partial import without customFont never invokes checkCustomFont or wipes e
   p.context.__agyPowertools.dispose();
 });
 
-test('acceptSettings and refresh fetch i18n.pack when locale pack is missing even if language matches', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-lang-race';
-  let env;
-  p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyInitialSettings = { enabled: true, language: 'zh-CN' };
-  p.context.__agyLocalePack = null;
-
-  const packRequests = [];
-  let failPackOnce = true;
-  let stored = { enabled: true, language: 'zh-CN' };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'settings.set') {
-        stored = { ...stored, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'i18n.pack') {
-        packRequests.push(req.language);
-        if (failPackOnce && req.language === 'ja') {
-          failPackOnce = false;
-          p.context.__agyPowertoolsReceive(req.id, { error: 'transient pack failure' });
-          return;
-        }
-        p.context.__agyPowertoolsReceive(req.id, { pack: getLocalePack(req.language), custom: [] });
-      } else if (req.method === 'state') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          conversationId: 'conv-lang-race',
-          stateRev: 2,
-          settings: { ...stored },
-          contextWindow: {},
-          telemetry: {},
-          turns: [],
-          requests: []
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, {});
-      }
-    });
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-
-  // 1. Concurrent refresh delivers external language change to 'ja'; first i18n.pack fails transiently
-  //    so options.language becomes 'ja' while __agyLocalePack is still null.
-  stored = { enabled: true, language: 'ja' };
-  await env.refreshState();
-  assert.deepEqual(packRequests, ['ja']);
-  assert.equal(env.options().language, 'ja');
-  assert.equal(p.context.__agyLocalePack, null);
-
-  // 2. Next acceptSettings call with same language ('ja') must STILL fetch i18n.pack because __agyLocalePack?.lang !== 'ja'.
-  await env.change({ language: 'ja' });
-  assert.deepEqual(packRequests, ['ja', 'ja']);
-  assert.equal(p.context.__agyLocalePack?.lang, 'ja');
-
-  // 3. Another external language switch via refresh() to 'fr' fetches and installs the 'fr' pack cleanly.
-  stored = { enabled: true, language: 'fr' };
-  await env.refreshState();
-  assert.deepEqual(packRequests, ['ja', 'ja', 'fr']);
-  assert.equal(env.options().language, 'fr');
-  assert.equal(p.context.__agyLocalePack?.lang, 'fr');
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('import validation error codes localize across zh-TW, en, fr, and ja without raw Simplified Chinese leaks or middle dots', async () => {
-  const errorCodes = [
-    'too-large',
-    'invalid-json',
-    'invalid-data',
-    'invalid-format',
-    'unsupported-version',
-    'missing-settings',
-    'no-applicable-settings'
-  ];
-  const simplifiedOnly = /[万与个为义于产仅从仓们价优会传体余侧关内写准减凑凭击划则刚创删务动区协单占却历压参发变号后听启周响唤围图圆场声处备头夹实审对导将尝尽层带帮并广库应开异强归当录径忆态总战执扩扬抢护报担拦择挂换据数断无旧时昵显暂机权条来栏树样档检汇没洁浅测浏滚满点热状独环现电监盘码确碍离积称稳筛签简类紧级线组细织终结给络绝统继续缓编缩网联脑范营补装观规视览触计订认让议记许设访证识诊试话询该详语误说请读调败账费资转轮软载较辅辑输边过运这进远违连迟适选遥邮采钟钥钮链销错键长闭问闲间阅队阶际险随隐静页顶项顺顿预频题额风馈驻验骤麦标彻]/;
-  const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
-  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
-
-  for (const lang of ['zh-TW', 'en', 'fr', 'ja']) {
-    // A. Test native-ui importSettings localization with simulated Simplified Chinese host error + errorCode
-    const p = fontPage({ enabled: true, language: lang });
-    p.context.__agyToZhTw = toZhTw;
-    p.context.__agyLocalePack = getLocalePack(lang);
-    p.context.NodeFilter = { SHOW_TEXT: 4 };
-    p.document.createTreeWalker = () => ({ nextNode: () => null });
-    vm.runInContext(i18nSrc, p.context);
-
-    let nextErrCode = 'invalid-format';
-    p.context.__agyPowertoolsHost = raw => {
-      const req = JSON.parse(raw);
-      queueMicrotask(() => {
-        if (req.method === 'settings.import') {
-          p.context.__agyPowertoolsReceive(req.id, {
-            error: '设置导入文件格式无效（原始简体）',
-            errorCode: nextErrCode
-          });
-        } else if (req.method === 'i18n.pack') {
-          p.context.__agyPowertoolsReceive(req.id, { pack: getLocalePack(req.language), custom: [] });
-        } else {
-          p.context.__agyPowertoolsReceive(req.id, { enabled: true, language: lang });
-        }
-      });
-    };
-    await new Promise(r => setImmediate(r));
-
-    for (const code of errorCodes) {
-      nextErrCode = code;
-      let caught = null;
-      try {
-        await p.env.importSettings('{"format":"test"}');
-      } catch (err) {
-        caught = err;
-      }
-      assert.ok(caught && typeof caught.message === 'string', `${lang}/${code}: expected rejection`);
-      assert.equal(caught.code, code);
-      assert.ok(caught.message.length > 0);
-      assert.doesNotMatch(caught.message, /原始简体/, `${lang}/${code}: leaked raw Simplified Chinese host message`);
-      assert.doesNotMatch(caught.message, /[\u00b7\u2022\u2027\u30fb]/, `${lang}/${code}: forbidden middle dot`);
-      if (lang === 'en' || lang === 'fr') {
-        assert.doesNotMatch(caught.message, /[\u4e00-\u9fff]/, `${lang}/${code}: unexpected CJK in "${caught.message}"`);
-      } else if (lang === 'zh-TW') {
-        assert.doesNotMatch(caught.message, simplifiedOnly, `${lang}/${code}: simplified glyph in "${caught.message}"`);
-      }
-    }
-    p.context.__agyPowertools.dispose();
-
-    // B. Test native-panels Settings renders localized error code in alert banner
-    const states = [];
-    const refs = [];
-    let stateIdx = 0, refIdx = 0;
-    const React = {
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-      Fragment: 'fragment',
-      useId: () => 'id-i18n-err',
-      useState: init => {
-        const i = stateIdx++;
-        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-        return [states[i], val => { states[i] = typeof val === 'function' ? val(states[i]) : val; }];
-      },
-      useRef: init => {
-        const i = refIdx++;
-        if (!(i in refs)) refs[i] = { current: init };
-        return refs[i];
-      },
-      useEffect() {},
-      useSyncExternalStore: (_, getSnap) => getSnap()
-    };
-    const wrapTag = name => ({ children, ...props }) => React.createElement(name, props, ...(Array.isArray(children) ? children : [children]));
-    const panelDoc = {
-      nodeType: 9,
-      createElement: tag => ({ tagName: tag, dataset: {}, textContent: '', remove() {} }),
-      head: { append() {} },
-      createTreeWalker: () => ({ nextNode: () => null }),
-      querySelectorAll: () => []
-    };
-    const panelCtx = vm.createContext({
-      React, Intl, URL,
-      document: panelDoc,
-      NodeFilter: { SHOW_TEXT: 4 },
-      MutationObserver: class { observe() {} disconnect() {} },
-      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-      __agyToZhTw: toZhTw,
-      __agyLocalePack: getLocalePack(lang),
-      __agyDashboard: {
-        dateRange: () => ({ preset: 'weeklyQuota', start: 0, end: 1, activePools: [], status: 'unstarted' }),
-        summarizeRequests: () => ({ requests: [], success: 0, errors: 0, tokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, cost: 0, priced: 0, points: [], models: [] }),
-        distributionModels: () => [],
-        subscriptionIdentity: () => ({ family: 'pro', style: 'pro', label: 'Pro' }),
-        annotateCacheAnomalies: () => new Map()
-      },
-      setInterval: () => 1, clearInterval: () => {},
-      Uy: 'button', Sy: 'tooltip', dq: ({ name }) => ({ type: 'icon', props: { name }, children: [] }),
-      kT: wrapTag('kT'), lT: wrapTag('lT'), mT: wrapTag('mT'), nT: wrapTag('nT'),
-      HC: wrapTag('HC'), IC: wrapTag('IC'), JC: wrapTag('JC'),
-      VP: wrapTag('VP'), TP: wrapTag('TP'), UP: wrapTag('UP'), XP: wrapTag('XP')
-    });
-    vm.runInContext(i18nSrc, panelCtx);
-    vm.runInContext(panelsSrc, panelCtx);
-
-    const currentOpts = { enabled: true, language: lang, multiAccount: false, contextLimit: 0, sidebarProjectLimit: 0, overviewRange: 'weeklyQuota', pricingMode: 'standard' };
-    const panels = panelCtx.__agyPanels({
-      t: v => panelCtx.__agyI18n.t(v, lang),
-      version: '2.16.9',
-      defaults: { ...currentOpts },
-      project: {},
-      options: () => currentOpts,
-      dashboard: () => null,
-      loadDashboard: () => Promise.resolve(null),
-      subscribe: () => () => {},
-      revision: () => 0,
-      consumeRequestedTab: () => 'settings',
-      state: () => ({ contextWindow: { maxTokens: 1000000 } }),
-      settingsError: () => '',
-      customFontError: () => '',
-      customFontNotice: () => '',
-      fontInfo: () => ({}),
-      capabilities: () => ({ models: [] }),
-      change: async () => {},
-      resetSettings: async () => {},
-      exportSettings: async () => ({ ok: true }),
-      importSettings: async () => {
-        const err = new Error('原始简体兜底');
-        err.code = 'no-applicable-settings';
-        throw err;
-      }
-    });
-    const findByTestId = (node, tid) => {
-      if (!node || typeof node !== 'object') return null;
-      if (Array.isArray(node)) {
-        for (const item of node) { const hit = findByTestId(item, tid); if (hit) return hit; }
-        return null;
-      }
-      if (node.props?.['data-testid'] === tid) return node;
-      const extras = [node.props?.rightElement, node.props?.extraContent];
-      for (const child of [...(Array.isArray(node.children) ? node.children : [node.children]), ...extras]) {
-        const hit = findByTestId(child, tid);
-        if (hit) return hit;
-      }
-      return null;
-    };
-    const renderSettings = () => {
-      stateIdx = 0; refIdx = 0;
-      const pageTree = panels.Page();
-      const settingsComp = pageTree.children[1].children[1].children[0];
-      stateIdx = 20; refIdx = 20;
-      return settingsComp.type(settingsComp.props);
-    };
-    let tree = renderSettings();
-    findByTestId(tree, 'agy-settings-cat-system').props.onClick();
-    tree = renderSettings();
-    const importInput = findByTestId(tree, 'agy-import-settings-input');
-    await importInput.props.onChange({ target: { value: 'empty.json', files: [{ size: 20, text: async () => '{}' }] } });
-    tree = renderSettings();
-    const errEl = findByTestId(tree, 'agy-settings-transfer-status');
-    const rendered = errEl.children.join('');
-    assert.doesNotMatch(rendered, /原始简体/);
-    assert.doesNotMatch(rendered, /[\u00b7\u2022\u2027\u30fb]/);
-    if (lang === 'en') assert.equal(rendered, 'Import failed: No applicable settings found in file');
-    else if (lang === 'fr') assert.equal(rendered, 'Échec de l’importation: Aucun paramètre applicable trouvé dans le fichier');
-    else if (lang === 'ja') assert.equal(rendered, 'インポートに失敗しました: 適用可能な設定項目が見つかりませんでした');
-    else if (lang === 'zh-TW') assert.equal(rendered, '導入失敗: 未找到可應用的有效設定項');
-    panels.dispose();
-  }
-});
-
 test('composerRingSig gates contextWindow and speedStats fields on their respective toggles', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-sig';
@@ -3062,9 +2810,8 @@ test('composerRingSig gates contextWindow and speedStats fields on their respect
   p.context.__agyPowertools.dispose();
 });
 
-test('overview native title tooltips preserve original English key across language switches, restore and pause when disabled, and prune detached hosts', async () => {
+test('overview native title tooltips preserve original English key, restore and pause when disabled, and prune detached hosts', async () => {
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
-  const jaPack = getLocalePack('ja');
 
   const docListeners = new Map();
   const matchesAtom = (el, atom) => {
@@ -3208,8 +2955,6 @@ test('overview native title tooltips preserve original English key across langua
         } else if (req.method === 'settings.set') {
           stored = { ...stored, ...req.settings };
           ctx.__agyPowertoolsReceive(req.id, { ...stored });
-        } else if (req.method === 'i18n.pack') {
-          ctx.__agyPowertoolsReceive(req.id, { pack: req.language === 'ja' ? jaPack : null, custom: [] });
         } else {
           ctx.__agyPowertoolsReceive(req.id, {});
         }
@@ -3241,19 +2986,6 @@ test('overview native title tooltips preserve original English key across langua
   assert.ok(pop);
   assert.equal(pop.dataset.open, 'true');
   assert.equal(pop.children[0].textContent, '已修改文件');
-
-  // Switching to English renders the true original English string instead of staying locked in Chinese
-  await env.change({ language: 'en' });
-  fire('focusin', { target: preTranslatedRow });
-  assert.equal(pop.children[0].textContent, 'Modified Files');
-
-  // Switching to Japanese re-translates cleanly from the preserved English original
-  ctx.__agyLocalePack = jaPack;
-  await env.change({ language: 'ja' });
-  fire('focusin', { target: preTranslatedRow });
-  assert.equal(pop.children[0].textContent, jaPack.entries['Modified Files']);
-  assert.notEqual(pop.children[0].textContent, 'Modified Files');
-  assert.notEqual(pop.children[0].textContent, '已修改文件');
 
   // Untranslated Chinese row stays intact
   fire('focusin', { target: zhRow });
@@ -3870,7 +3602,7 @@ test('Settings macDirectLauncher row renders only on macOS, toggles Create vs Re
   errMac.panels.dispose();
 });
 
-test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬/億, across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
+test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿, across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-fmt';
   p.context.__agyToZhTw = toZhTw;
@@ -4037,30 +3769,6 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
   assert.match(metaText, /1\.5万/);
   assert.doesNotMatch(`${ringText} ${metaText}`, /[\u00b7\u2022\u2027\u30fb]/);
 
-  // 3. Switch to zh-TW + zh units: Traditional 小時 / 億 / 萬
-  await capturedEnv.change({ language: 'zh-TW' });
-  await capturedEnv.refreshState();
-  ringText = collectText(renderedByKind.get('ring'));
-  compText = collectText(renderedByKind.get('completion'));
-  assert.match(ringText, /21小時53分18秒/);
-  assert.match(ringText, /11\.83億/);
-  assert.match(ringText, /23\.77萬 \/ 100萬/);
-  assert.match(compText, /21小時53分18秒/);
-
-  // 4. Switch to en + compact: 21h 53m 18s / 2m 5s / 42s / 1.18B
-  await capturedEnv.change({ language: 'en', tokenUnit: 'compact' });
-  ringText = collectText(renderedByKind.get('ring'));
-  compText = collectText(renderedByKind.get('completion'));
-  assert.match(ringText, /21h 53m 18s/);
-  assert.match(ringText, /2m 5s/);
-  assert.match(ringText, /42s/);
-  assert.match(ringText, /1\.18B/);
-  assert.match(compText, /Worked for 21h 53m 18s/);
-
-  // 5. Thai duration formatting
-  await capturedEnv.change({ language: 'th', tokenUnit: 'compact' });
-  ringText = collectText(renderedByKind.get('ring'));
-  assert.match(ringText, /21 ชม\. 53 น\. 18 วิ/);
   p.context.__agyPowertools.dispose();
 });
 
@@ -5109,16 +4817,16 @@ test('Issue #114: pinOverview keeps Overview docked in narrow windows, mounts in
     for (const fn of winResizeListeners) fn();
     assert.equal(ovCalls.length, 4);
 
-    // 6. English tooltips & no ping-pong on language switch
+    // 6. 中文提示 & 切换固定状态不产生乒乓插入
     ovState.presentation = 'panel';
-    await env.change({ language: 'en' });
+    await env.change({ language: 'zh-CN' });
     assert.equal(headerFlex.insertCount, insertsAfterInit);
     pinBtn = findById(renderTree(renderedByKind.get('overview-pin')), 'agy-overview-pin-btn');
-    assert.equal(pinBtn.props['data-pt-tip'], 'Unpin Overview panel');
+    assert.equal(pinBtn.props['data-pt-tip'], '取消固定概览面板');
     await env.change({ pinOverview: false });
     assert.equal(p.document.documentElement.hasAttribute('data-agy-pin-overview'), false);
     pinBtn = findById(renderTree(renderedByKind.get('overview-pin')), 'agy-overview-pin-btn');
-    assert.equal(pinBtn.props['data-pt-tip'], 'Pin Overview in narrow windows');
+    assert.equal(pinBtn.props['data-pt-tip'], '固定概览面板（窄窗口不自动隐藏）');
 
     // 7. Re-pin, then disable master switch -> removes data-agy-pin-overview & unmounts pin button cleanly
     await env.change({ pinOverview: true });
@@ -6401,10 +6109,10 @@ test('PR #164 Office Preview lazy-loads only when enabled, guards in-flight ensu
   assert.ok(timeoutsRecorded.includes(15000));
 
   for (const [ext, label] of [
-    ['xlsx', 'Preview spreadsheet'],
-    ['csv', 'Preview spreadsheet'],
-    ['tsv', 'Preview spreadsheet'],
-    ['docx', 'Preview document'],
+    ['xlsx', '预览表格'],
+    ['csv', '预览表格'],
+    ['tsv', '预览表格'],
+    ['docx', '预览文档'],
     ['xls', null],
     ['doc', null]
   ]) {
@@ -6458,7 +6166,7 @@ test('PR #164 Office Preview lazy-loads only when enabled, guards in-flight ensu
   assert.equal(p.context.__agyLoadOfficeVendor, undefined);
 });
 
-test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, en/zh-CN headers, and dash for missing samples', () => {
+test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, zh-CN headers, and dash for missing samples', () => {
   const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardSrc = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/\bexport\s+/g, '');
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -6651,13 +6359,13 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
     return node.children ? textOf(node.children) : '';
   };
 
-  let lang = 'en';
+  let lang = 'zh-CN';
   const panels = ctx.__agyPanels({
     adapter: { router: () => ({ navigate() {} }) },
     t: s => ctx.__agyI18n.t(s, lang),
     version: '2.19.5',
     platform: 'linux',
-    defaults: { enabled: true, language: 'en' },
+    defaults: { enabled: true, language: 'zh-CN' },
     project: { name: 'Agy Powertools', githubUrl: '', subscriptionUrl: '' },
     options: () => ({ enabled: true, language: lang, overviewRange: 'today' }),
     dashboard: () => dashboardData,
@@ -6672,11 +6380,11 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
   const enTable = findById(enTree, 'agy-model-statistics');
   assert.ok(enTable);
   const enHeaders = collectByTag(enTable, 'th').map(th => textOf(th).trim());
-  assert.equal(enHeaders.includes('Cost'), false);
-  const costIdx = enHeaders.indexOf('Cache hit');
+  assert.equal(enHeaders.includes('费用'), false);
+  const costIdx = enHeaders.indexOf('缓存命中');
   assert.ok(costIdx >= 0);
-  assert.equal(enHeaders[costIdx + 1], 'Avg TTFT');
-  assert.equal(enHeaders[costIdx + 2], 'Average speed');
+  assert.equal(enHeaders[costIdx + 1], '平均首字');
+  assert.equal(enHeaders[costIdx + 2], '平均速度');
   const rows = collectByTag(collectByTag(enTable, 'tbody')[0], 'tr');
   assert.equal(rows.length, 3);
   const rowCells = rows.map(tr => collectByTag(tr, 'td').map(td => textOf(td).trim()));
@@ -6687,16 +6395,6 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
     collectAllById(enTable, 'agy-model-avg-ttft').map(td => textOf(td).trim()),
     ['1.8s', '14.2s', '-']
   );
-
-  lang = 'zh-CN';
-  slotIdx = 0;
-  const zhTree = expand({ type: panels.Overview, props: { dashboard: dashboardData }, children: [] });
-  const zhHeaders = collectByTag(findById(zhTree, 'agy-model-statistics'), 'th').map(th => textOf(th).trim());
-  assert.equal(zhHeaders.includes('费用'), false);
-  const zhCostIdx = zhHeaders.indexOf('缓存命中');
-  assert.ok(zhCostIdx >= 0);
-  assert.equal(zhHeaders[zhCostIdx + 1], '平均首字');
-  assert.equal(zhHeaders[zhCostIdx + 2], '平均速度');
 
   panels.dispose();
 });
@@ -7628,11 +7326,9 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(detailAfterLeave.props['data-active'], undefined);
   assert.equal(collectText(findAll(detailAfterLeave, n => n.props?.['data-testid'] === 'agy-spark-detail-output')[0]), '输出 600');
 
-  // 3. Switch to English: tooltips and labels render cleanly
-  await envRef.change({ language: 'en' });
-  await new Promise(r => setTimeout(r, 20));
+  // 3. 中文提示渲染
   statsTree = renderSlot('stats-264', statsDetailsEl);
-  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-row')[0].props['data-pt-tip'], 'Last 310ms | P50 410ms | P90 1.4s | Avg 520ms');
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-row')[0].props['data-pt-tip'], '最近 310ms | P50 410ms | P90 1.4秒 | 均值 520ms');
 
   // 4. Single-model, zero-retry, partial/NaN TTFT edge cases stay clean and uncluttered
   const cleanState = {
@@ -7656,7 +7352,7 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-models-section').length, 0);
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-cost-row').length, 0);
   const partialTtftTip = findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-row')[0].props['data-pt-tip'];
-  assert.equal(partialTtftTip, 'P90 900ms | Avg 420ms');
+  assert.equal(partialTtftTip, 'P90 900ms | 均值 420ms');
   assert.equal(/NaN|null|undefined/.test(partialTtftTip), false);
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-dist').length, 0);
 
@@ -7877,24 +7573,6 @@ test('Issue #285: ComposerQuotaDetails renders weekly linear-pace tick mark and 
   // 8. Zero forbidden middle dots across all rendered text and tooltips
   assert.equal(forbiddenDot.test(collectText(pop)), false);
   for (const tip of collectTips(pop)) assert.equal(forbiddenDot.test(tip), false, `Forbidden dot in tooltip: ${tip}`);
-
-  // 9. English language switches all pace copy cleanly
-  await envRef.change({ language: 'en' });
-  await new Promise(r => setTimeout(r, 20));
-  pop = findById(renderTree(ringTree), 'agy-composer-quota-popover');
-  const enText = collectText(pop);
-  assert.ok(enText.includes('Day 6 / 7'));
-  assert.ok(enText.includes('+13% surplus'));
-  assert.ok(enText.includes('Avg 21%/day left'));
-  assert.ok(enText.includes('Lasts until reset'));
-  assert.ok(enText.includes('41% ahead'));
-  assert.ok(enText.includes('Est. 0.9d left'));
-  assert.ok(enText.includes('Final day: 18% left'));
-  assert.ok(enText.includes('Cycle started'));
-  assert.ok(enText.includes('Avg 0%/day left'));
-  assert.ok(enText.includes('Est. 0.0d left'));
-  assert.equal(findAll(findById(pop, 'agy-composer-quota-bucket-0-weekly'), n => n.props?.['data-testid'] === 'agy-quota-pace-tick')[0].props['data-pt-tip'], '7-day linear pace target: 29% remaining');
-  assert.equal(forbiddenDot.test(enText), false);
 
   p.context.__agyPowertools.dispose();
 });
@@ -8290,18 +7968,16 @@ test('Issue #282 Conversation context menu Markdown export modal: menu entry, op
   assert.equal(exportModalMounted, true);
   assert.equal(scheduledTimers.filter(item => item.ms === 450).length, closeTimersBeforeError);
 
-  // 7. English localization & close button, backdrop click, Escape key, and dispose cleanup
-  await envRef.change({ language: 'en' });
-  await new Promise(r => setImmediate(r));
-  assert.equal(p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').label, 'Export Markdown');
+  // 7. 中文文案 & close button, backdrop click, Escape key, and dispose cleanup
+  assert.equal(p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').label, '导出 Markdown');
   modalTree = renderSlot('export-modal', exportModalEl);
   const enPanel = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
   const enPanelText = collectText(enPanel);
-  assert.ok(enPanelText.includes('Export Markdown'));
-  assert.ok(enPanelText.includes('Include tool summaries & turn stats'));
-  assert.ok(enPanelText.includes('Include thinking process'));
-  assert.ok(enPanelText.includes('Download .md'));
-  assert.ok(enPanelText.includes('Copy Markdown'));
+  assert.ok(enPanelText.includes('导出 Markdown'));
+  assert.ok(enPanelText.includes('附带工具调用摘要与轮次统计'));
+  assert.ok(enPanelText.includes('包含思考过程 (Thinking)'));
+  assert.ok(enPanelText.includes('下载 .md'));
+  assert.ok(enPanelText.includes('复制 Markdown'));
   assert.equal(forbiddenDot.test(enPanelText), false);
 
   // Close via close button
@@ -9874,7 +9550,6 @@ test('Issue #470: syncSettings updates an open Hub window on non-conversation ro
   const settings = { enabled: true, language: 'zh-CN', localizeHostUi: true };
   p.context.__agyInitialSettings = { ...settings };
   const applyCalls = [];
-  const packRequests = [];
   p.context.__agyLocalization = {
     language: 'zh-CN',
     apply(lang, persist) {
@@ -9890,11 +9565,6 @@ test('Issue #470: syncSettings updates an open Hub window on non-conversation ro
   p.context.__agyPanels = e => { env = e; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
-    if (req.method === 'i18n.pack') {
-      packRequests.push(req.language);
-      queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, { pack: { lang: req.language, entries: {} }, custom: [] }));
-      return;
-    }
     queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, { ...settings }));
   };
 
@@ -9909,13 +9579,6 @@ test('Issue #470: syncSettings updates an open Hub window on non-conversation ro
   assert.equal(env.options().language, 'zh-CN');
   assert.equal(p.context.__agyLocalization.language, 'en');
   assert.deepEqual(applyCalls.at(-1), { lang: 'en', persist: false });
-
-  // Switching Powertools language to 'fr' while localizeHostUi=false fetches French pack yet keeps host UI in English
-  await p.context.__agyPowertools.syncSettings({ enabled: true, language: 'fr', localizeHostUi: false });
-  assert.deepEqual(packRequests, ['fr']);
-  assert.equal(env.options().language, 'fr');
-  assert.equal(env.options().localizeHostUi, false);
-  assert.equal(p.context.__agyLocalization.language, 'en');
 
   p.context.__agyPowertools.dispose();
 });

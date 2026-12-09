@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import net from 'node:net';
 import vm from 'node:vm';
 import { renderAuxPaneHtml, startSidecarWebUi } from '../lib/sidecar-ui.mjs';
-import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
 import { scheduleRelaunchWithDebugPort } from '../lib/launcher.mjs';
+const getLocalePack = () => null;
+const toZhTw = s => s;
+const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/u;
 

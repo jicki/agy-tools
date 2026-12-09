@@ -874,10 +874,10 @@ test('Issue #470: settings.set/reset/import broadcasts syncSettings to all Hub w
   // 3. settings.import with localizeHostUi=false broadcasts to hub-2 and updates Swarm's reload script
   hub2Evals.length = 0;
   const beforeImportSwarmId = swarmAddedScripts[2].identifier;
-  await rpcHub1('settings.import', { payload: exportSettingsPayload({ language: 'ja', localizeHostUi: false }) });
+  await rpcHub1('settings.import', { payload: exportSettingsPayload({ language: 'zh-CN', localizeHostUi: false }) });
   await new Promise(r => setTimeout(r, 20));
   assert.ok(
-    hub2Evals.some(expr => expr.includes('globalThis.__agyPowertools?.syncSettings?.({"enabled":true,"language":"ja","localizeHostUi":false})')),
+    hub2Evals.some(expr => expr.includes('globalThis.__agyPowertools?.syncSettings?.({"enabled":true,"language":"zh-CN","localizeHostUi":false})')),
     'settings.import must broadcast imported language + localizeHostUi to second Hub window'
   );
   assert.equal(swarmAddedScripts.length, 4);

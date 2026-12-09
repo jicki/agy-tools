@@ -121,9 +121,9 @@ test('isSwarmTarget and startNativeIntegration localize Swarm plugin iframes and
   assert.equal(isSwarmTarget({ type: 'iframe', url: 'plugin://swarm--swarm_board-123/index.html' }), true);
   assert.equal(isSwarmTarget({ type: 'page', url: 'plugin://swarm--swarm_board-123/index.html' }), false);
   assert.equal(isSwarmTarget({ type: 'iframe', url: 'https://127.0.0.1:5000/c/a' }), false);
-  const src = swarmI18nSource({ enabled: true, language: 'zh-TW' });
+  const src = swarmI18nSource({ enabled: true, language: 'zh-CN' });
   assert.doesNotThrow(() => new Function(src));
-  assert.ok(src.includes('"language":"zh-TW"'));
+  assert.ok(src.includes('"language":"zh-CN"'));
 
   const dir = mkdtempSync(join(tmpdir(), 'agy-swarm-i18n-'));
   const portFile = join(dir, 'port');

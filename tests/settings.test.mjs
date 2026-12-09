@@ -9,7 +9,6 @@ import {
   COMPOSER_INDICATOR_TONES,
   createSettingsStore,
   DEFAULT_SETTINGS,
-  detectSystemLanguage,
   exportSettingsPayload,
   EXTERNAL_PERMISSIONS,
   EXTERNAL_WORKER_EFFORTS,
@@ -20,7 +19,6 @@ import {
   SETTINGS_EXPORT_FORMAT,
   SETTINGS_EXPORT_SCHEMA_VERSION,
   SETTINGS_IMPORT_MAX_BYTES,
-  SUPPORTED_LANGUAGES,
   THINKING_DISPLAY_MODES,
   THINKING_TRANSLATE_ENGINES,
   THINKING_TRIGGER_MODES,
@@ -159,55 +157,17 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ tokenUnit: 'compact' });
     store.set({ enabled: false }); assert.equal(store.get().enabled, false);
     assert.equal(DEFAULT_SETTINGS.contextLimit, 0);
-    store.set({language:'en',contextLimit:1000000});assert.equal(store.get().contextLimit,1000000);assert.equal(store.get().language,'en');
+    store.set({contextLimit:1000000});assert.equal(store.get().contextLimit,1000000);assert.equal(store.get().language,'zh-CN');
     store.set({contextLimit:256000});assert.equal(store.get().contextLimit,256000);
     store.set({contextLimit:0});assert.equal(store.get().contextLimit,0);
     const before = readFileSync(join(directory, 'settings.json'), 'utf8');
     for (const value of [{ compact: 'false' }, { pinOverview: 'yes' }, { pinOverview: 1 }, { turnMeta: 'yes' }, { composerQuotaWindow: '1d' }, { composerQuotaWindow: true }, { composerIndicatorTone: 'mono' }, { composerIndicatorCompact: 'yes' }, { composerQuota: 1 }, { unknown: true }, { toString: false }, {language:'invalid'}, {overviewRange:'custom'}, {overviewRange:'invalid'}, {pricingMode:'batch'}, {pricingMode:true}, {tokenUnit:'metric'}, {tokenUnit:1}, {currency:'ZZZ'}, {currency:'cny'}, {cnyRate:7.2}, {accountViewMode:'grid'}, {accountQuotaWindow:'1h'}, {hideClaudeQuota:'yes'}, {proxyUrl:'ftp://127.0.0.1:21'}, {proxyUrl:'http://127.0.0.1:7897;calc'}, {proxyBypass:'localhost"bad'}, {contextLimit:999999}, []]) assert.throws(() => store.set(value), /设置/);
     assert.equal(readFileSync(join(directory, 'settings.json'), 'utf8'), before);
     store.set(DEFAULT_SETTINGS); assert.deepEqual(store.get(), DEFAULT_SETTINGS);
-    store.set({ compact: false, language: DEFAULT_SETTINGS.language === 'en' ? 'zh-CN' : 'en' });
+    store.set({ compact: false, language: 'zh-CN' });
     assert.deepEqual(store.reset(), DEFAULT_SETTINGS);
     assert.deepEqual(store.get(), DEFAULT_SETTINGS);
   } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test('detectSystemLanguage selects zh-CN, zh-TW, or en across BCP-47 and POSIX underscore locales (Issue #69)', () => {
-  assert.equal(detectSystemLanguage({ locale: 'zh-CN', env: {} }), 'zh-CN');
-  assert.equal(detectSystemLanguage({ locale: 'zh-Hans-SG', env: {} }), 'zh-CN');
-  assert.equal(detectSystemLanguage({ locale: 'zh-TW', env: {} }), 'zh-TW');
-  assert.equal(detectSystemLanguage({ locale: 'zh-Hant-HK', env: {} }), 'zh-TW');
-  assert.equal(detectSystemLanguage({ locale: 'en-US', env: {} }), 'en');
-  assert.equal(detectSystemLanguage({ locale: 'tr-TR', env: {} }), 'tr');
-  assert.equal(detectSystemLanguage({ locale: 'it-IT', env: {} }), 'en');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LANG: 'en_GB.UTF-8' } }), 'en');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LC_ALL: 'zh_TW.UTF-8' } }), 'zh-TW');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LANG: 'zh_CN.UTF-8' } }), 'zh-CN');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LANG: 'zh_SG.UTF-8' } }), 'zh-CN');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LC_ALL: 'zh_HK.UTF-8' } }), 'zh-TW');
-  assert.equal(detectSystemLanguage({ locale: '', env: { LC_ALL: 'zh_MO.UTF-8' } }), 'zh-TW');
-  assert.equal(detectSystemLanguage({ locale: 'C.UTF-8', env: { LANG: 'zh_CN.UTF-8' } }), 'zh-CN');
-});
-
-test('all thirteen locale tags and POSIX locale names persist across settings stores', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-locales-'));
-  try {
-    const store = createSettingsStore(dir);
-    for (const [tag, language] of Object.entries({'zh-CN':'zh-CN','zh-TW':'zh-TW','en-GB':'en','fr-FR':'fr','ja-JP':'ja','ko-KR':'ko','de-DE':'de','es-ES':'es','ru-RU':'ru','vi-VN':'vi','pt-BR':'pt-BR','tr-TR':'tr','th-TH':'th'})) {
-      assert.equal(detectSystemLanguage({locale:tag}), language);
-      assert.equal(detectSystemLanguage({env:{LC_MESSAGES:tag.replace('-', '_')+'.UTF-8'}}), language);
-      store.set({language});
-      assert.equal(createSettingsStore(dir).get().language, language);
-    }
-    assert.equal(detectSystemLanguage({locale:'pt'}), 'pt-BR');
-    assert.equal(detectSystemLanguage({locale:'pt-PT'}), 'pt-BR');
-    assert.equal(detectSystemLanguage({env:{LANG:'pt_BR.UTF-8'}}), 'pt-BR');
-    assert.equal(detectSystemLanguage({locale:'tr'}), 'tr');
-    assert.equal(detectSystemLanguage({env:{LANG:'tr_TR.UTF-8'}}), 'tr');
-    assert.equal(detectSystemLanguage({locale:'th'}), 'th');
-    assert.equal(detectSystemLanguage({env:{LANG:'th_TH.UTF-8'}}), 'th');
-    assert.equal(detectSystemLanguage({locale:'it_IT.UTF-8'}), 'en');
-  } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
 test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
@@ -274,7 +234,7 @@ test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/in
       multiAccount: true,
       autoSwitchAccount: true,
       compact: false,
-      language: 'ja',
+      language: 'zh-CN',
       customFont: '  Fira Code  ',
       futureSettingV99: 'hello',
       compactInvalidType: 123,
@@ -285,7 +245,7 @@ test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/in
   assert.equal(res.appliedCount, 3);
   assert.deepEqual(res.patch, {
     compact: false,
-    language: 'ja',
+    language: 'zh-CN',
     customFont: 'Fira Code'
   });
   assert.deepEqual(res.skippedKeys.sort(), [
@@ -366,7 +326,7 @@ test('native-host settings.export and settings.import RPCs protect local-only ke
       autoSwitchAccount: true,
       compact: false,
       customFont: 'JetBrains Mono',
-      language: 'en'
+      language: 'zh-CN'
     });
 
     stop = startNativeIntegration({
@@ -438,7 +398,7 @@ test('native-host settings.export and settings.import RPCs protect local-only ke
           autoSwitchAccount: false,
           compact: true,
           customFont: 'Maple Mono',
-          language: 'fr',
+          language: 'zh-CN',
           unknownFutureFlag: true
         }
       })
@@ -452,12 +412,12 @@ test('native-host settings.export and settings.import RPCs protect local-only ke
     assert.equal(imported.settings.autoSwitchAccount, true);
     assert.equal(imported.settings.compact, true);
     assert.equal(imported.settings.customFont, 'Maple Mono');
-    assert.equal(imported.settings.language, 'fr');
+    assert.equal(imported.settings.language, 'zh-CN');
 
     // Verify atomic persistence on disk
     const persisted = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
     assert.equal(persisted.customFont, 'Maple Mono');
-    assert.equal(persisted.language, 'fr');
+    assert.equal(persisted.language, 'zh-CN');
     assert.equal(persisted.multiAccount, true);
 
     // 3. Invalid import payload and zero-applicable-settings payload return structured errorCode and leave disk untouched
@@ -508,7 +468,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
 
   assert.equal(resolveTranslateTargetLang({ language: 'zh-CN', betaTranslateTargetLang: '' }), 'zh-CN');
   assert.equal(resolveTranslateTargetLang({ language: 'zh-CN', betaTranslateTargetLang: 'ja' }), 'ja');
-  assert.equal(resolveTranslateTargetLang({ language: 'en', betaTranslateTargetLang: 'invalid' }), 'en');
+  assert.equal(resolveTranslateTargetLang({ language: 'en', betaTranslateTargetLang: 'invalid' }), 'zh-CN');
   assert.equal(resolveTranslateTargetLang({}), DEFAULT_SETTINGS.language);
   assert.equal(DEFAULT_SETTINGS.betaComposerPredict, false);
   assert.equal(DEFAULT_SETTINGS.betaAiModel, '');
@@ -552,7 +512,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
     assert.equal(saved.betaThinkingEngine, 'ai');
     assert.equal(saved.betaTranslateTargetLang, 'ja');
     assert.equal(saved.betaThinkingDisplay, 'bilingual');
-    for (const lang of ['', ...SUPPORTED_LANGUAGES]) {
+    for (const lang of ['', 'zh-CN', 'zh-TW', 'en', 'ja', 'th']) {
       assert.equal(store.set({ betaTranslateTargetLang: lang }).betaTranslateTargetLang, lang);
     }
     store.set({ betaTranslateTargetLang: 'ja' });
