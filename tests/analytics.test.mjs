@@ -14,7 +14,6 @@ import { flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usage
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
 import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
 import { conversationStateFilesStamp, startNativeIntegration } from '../lib/native-host.mjs';
-import { buildPeerSnapshot, writePeerSnapshot } from '../lib/usage-sync.mjs';
 test('buffered provider responses use whole-request timing while genuine streamed responses exclude TTFT',()=>{
  const events=requestEvents({generations:[
   {requestId:'same-id',stepIndices:[8],modelName:'model',inputTokens:100,cacheReadTokens:0,outputTokens:1000,thinkingTokens:800,responseTokens:200,ttftMs:9990,streamingMs:10},
@@ -760,11 +759,10 @@ test('usageDashboard honors maxAgeMs cache TTL and invalidates archiveMemCache w
   }
 });
 
-test('native-host manual dashboard refresh picks up recent databases and shared peers', async () => {
+test('native-host manual dashboard refresh picks up recent databases', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-host-incremental-'));
   const appDir = join(root, 'antigravity');
   const dataDir = join(root, 'plugin-data');
-  const syncDir = join(root, 'shared');
   const portFile = join(root, 'port');
   const origin = 'https://127.0.0.1:5124';
   const prevEnvDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
@@ -780,7 +778,7 @@ test('native-host manual dashboard refresh picks up recent databases and shared 
     utimesSync(dbPath, sec, sec);
 
     writeFileSync(portFile, '12346\n');
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false, pricingMode: 'standard', syncEnabled: true, syncDir }));
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false, pricingMode: 'standard' }));
     globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12346/devtools/page/a' }] });
 
     stop = startNativeIntegration({
@@ -821,12 +819,10 @@ test('native-host manual dashboard refresh picks up recent databases and shared 
     // A pinned stamp stays cached on passive calls, but manual refresh rereads the recent DB.
     writeSyntheticConversationDb(appDir, 'conv-host', { requestId: 'host-req-1', inTok: 200_000, sec });
     utimesSync(dbPath, sec, sec);
-    writePeerSnapshot(syncDir, 'device-test-peer.json', buildPeerSnapshot({ deviceId: 'test-peer', deviceName: 'Test peer' }));
 
     assert.equal((await rpc('dashboard')).requests[0].inputTokens, 100_000);
     const refreshClick = await rpc('dashboard', { force: true });
     assert.equal(refreshClick.requests[0].inputTokens, 200_000);
-    assert.ok(refreshClick.devices.some(device => device.deviceId === 'test-peer'));
 
     const quotaPayload = {
       groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTimeMs }] }],

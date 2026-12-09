@@ -11,7 +11,6 @@ import {
   modelIdentity,
   summarizeResponseModels
 } from '../lib/dashboard.mjs';
-import { preparePeerRequests, sanitizePeerRequest } from '../lib/usage-sync.mjs';
 import { nativeSource, pricedSession } from '../lib/native-host.mjs';
 import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
@@ -191,7 +190,7 @@ test('annotateModelRoutingSwitches handles 1-2s polling lag tolerance and distin
   assert.equal(byObjects.get('r3').nearAccountSwitch, true);
 });
 
-test('summarizeResponseModels, pricedSession, and usage-sync whitelist L1 fields safely', () => {
+test('summarizeResponseModels, and pricedSession group response-model variants', () => {
   const reqs = [
     { id: '1', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon', inputTokens: 10, outputTokens: 5, timestampMs: 1000 },
     { id: '2', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-a', inputTokens: 20, outputTokens: 10, timestampMs: 2000 }
@@ -211,33 +210,6 @@ test('summarizeResponseModels, pricedSession, and usage-sync whitelist L1 fields
   assert.equal(multiPriced.modelBreakdown.length, 2);
   const neonGroup = multiPriced.modelBreakdown.find(m => m.id === modelIdentity('Gemini 4 Neon (XHigh)').id);
   assert.deepEqual(neonGroup.responseModels, ['gemini-4-neon', 'gemini-4-neon-a']);
-
-  const now = Date.now();
-  const raw = {
-    id: 'sync-1', conversationId: 'conv-1', timestampMs: now - 1000,
-    model: 'Gemini 4 Hydrogen (High)',
-    responseModel: 'gemini-4-hydrogen-tiered-high\u0007',
-    responseModelFull: 'models/gemini-4-hydrogen-tiered-high',
-    serviceTier: 'priority',
-    apiProvider: 26,
-    modelEnum: 1530,
-    subagentType: 'secret-workspace-engineer',
-    mendelExperimentIds: [12345, 67890],
-    status: 'success', inputTokens: 10, outputTokens: 5
-  };
-  const prepared = preparePeerRequests([raw], { deviceId: 'd1', deviceName: 'dev', privacyMode: true, now })[0];
-  assert.equal(prepared.responseModel, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(prepared.apiProvider, 26);
-  assert.equal(prepared.modelEnum, 1530);
-  assert.equal(prepared.serviceTier, 'priority');
-  assert.equal(Object.hasOwn(prepared, 'subagentType'), false);
-  assert.equal(Object.hasOwn(prepared, 'mendelExperimentIds'), false);
-
-  const sanitized = sanitizePeerRequest({ ...raw, apiProvider: 24 }, { deviceId: 'd1', deviceName: 'dev', privacyMode: true });
-  assert.equal(sanitized.responseModel, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(Object.hasOwn(sanitized, 'apiProvider'), false);
-  assert.equal(Object.hasOwn(sanitized, 'subagentType'), false);
-  assert.equal(Object.hasOwn(sanitized, 'mendelExperimentIds'), false);
 });
 
 test('nativeSource compiles dashboard helpers cleanly and all 13 locales translate L1 labels without middle dots', () => {

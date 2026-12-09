@@ -112,7 +112,7 @@ test('dashboard RPC negotiates compactRows cleanly, preserves legacy plain rows,
     env: { ANTIGRAVITY_USER_DATA_DIR: app, ANTIGRAVITY_APP_DATA_DIR: app, HOME: app, USERPROFILE: app },
     settings: { get: () => ({ enabled: true, includeCliUsage: false, includeSafetyMonitor: false }) },
     parseSessionData: () => ({}),
-    usageSync: {
+    dashboardSource: {
       mergedDashboard: () => ({ requests, errors, days: [{ day: '2026-12-05', requests: sampleCount }] })
     },
     onStatus() {},

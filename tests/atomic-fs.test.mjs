@@ -7,7 +7,6 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { atomicRenameAsync, atomicWriteFile, atomicWriteJson } from '../lib/atomic-fs.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
-import { createUpdateCheckStore } from '../lib/updates.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 
 test('atomicRenameAsync retries transient Windows errors and fails fast on other errors', async t => {
@@ -151,8 +150,6 @@ test('atomicWriteFile enforces mode 0o600, supports Buffer and compact JSON, and
     const storeDir = join(dir, 'plugin_data');
     const settings = createSettingsStore(storeDir);
     settings.set({ compact: false });
-    const updates = createUpdateCheckStore(storeDir);
-    updates.dismiss('2.99.0', '2.17.0');
     const quota = createQuotaTracker(storeDir);
     quota.recordAccount('user@example.com', 1000);
     quota.observe([], [], [], 1000, 'user@example.com');

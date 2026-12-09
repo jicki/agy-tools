@@ -396,13 +396,13 @@ test('Linux relaunch script protects against HUP/TERM and matches executable via
   }
 });
 
-test('Sidecar Aux Pane Web UI serves post-update prompt copy, enforces token auth, and triggers relaunch', async () => {
+test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, and triggers relaunch', async () => {
   const freePort = await new Promise((resolve, reject) => {
     const s = createServer();
     s.once('error', reject);
     s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
   });
-  let relaunched = 0, checked = 0, installedVer = '', savedMacAuto = true;
+  let relaunched = 0, savedMacAuto = true;
   const close = await startSidecarWebUi({
     port: freePort,
     token: 'secret-token',
@@ -417,16 +417,13 @@ test('Sidecar Aux Pane Web UI serves post-update prompt copy, enforces token aut
       language: 'zh-CN'
     }),
     onRelaunch: async () => { relaunched++; return { scheduled: true }; },
-    onSetSettings: async patch => { savedMacAuto = Boolean(patch.macAutoRelaunch); return { macAutoRelaunch: savedMacAuto }; },
-    onCheckUpdate: async () => { checked++; return { status: 'available', version: '2.13.1', canInstall: true, releaseUrl: 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.13.1' }; },
-    onInstallUpdate: async ({ version }) => { installedVer = version; return { status: 'preparing', version }; },
-    onUpdateStatus: async () => ({ status: installedVer ? 'installing' : 'idle', version: installedVer })
+    onSetSettings: async patch => { savedMacAuto = Boolean(patch.macAutoRelaunch); return { macAutoRelaunch: savedMacAuto }; }
   });
   try {
     const html = renderAuxPaneHtml({ version: '2.13.0', language: 'zh-CN' });
     assert.ok(html.includes('需要重启 Antigravity 以启用 Powertools 插件'));
     assert.ok(html.includes('复制启动命令'));
-    assert.ok(html.includes('检查插件更新'));
+    assert.equal(html.includes('检查插件更新'), false);
     assert.ok(html.includes('复制诊断信息'));
     assert.ok(html.includes('id="mac-auto-relaunch-row"'));
     assert.ok(html.includes('id="mac-auto-relaunch-toggle"'));
@@ -474,31 +471,6 @@ test('Sidecar Aux Pane Web UI serves post-update prompt copy, enforces token aut
     });
     assert.equal(okPost.status, 200);
     assert.equal(relaunched, 1);
-
-    assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/check`, { method: 'POST' })).status, 401);
-    assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/install`, { method: 'POST' })).status, 401);
-    assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/status`)).status, 401);
-
-    const checkRes = await fetch(`http://127.0.0.1:${freePort}/api/update/check`, {
-      method: 'POST',
-      headers: { 'x-sidecar-token': 'secret-token', 'Content-Type': 'application/json' },
-      body: '{}'
-    });
-    assert.equal(checkRes.status, 200);
-    assert.equal((await checkRes.json()).version, '2.13.1');
-    assert.equal(checked, 1);
-
-    const installRes = await fetch(`http://127.0.0.1:${freePort}/api/update/install`, {
-      method: 'POST',
-      headers: { 'x-sidecar-token': 'secret-token', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: '2.13.1' })
-    });
-    assert.equal(installRes.status, 200);
-    assert.equal(installedVer, '2.13.1');
-
-    const updStatusRes = await fetch(`http://127.0.0.1:${freePort}/api/update/status?token=secret-token`);
-    assert.equal(updStatusRes.status, 200);
-    assert.equal((await updStatusRes.json()).status, 'installing');
   } finally {
     await close();
   }
@@ -693,8 +665,6 @@ test('isRemoteSshEnvironment detects headless SSH remote hosts without false pos
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', DISPLAY: ':0' } }), false);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), false);
-  const html = renderAuxPaneHtml({ version: '2.12.8', language: 'zh-CN' });
-  assert.ok(html.includes('当前处于 SSH 远端模式'));
 });
 
 test('readLocalFileForAttach returns base64 media for images/PDFs, mentions for code/folders/oversized, and rejects missing or remote URIs', async () => {
@@ -1486,15 +1456,12 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
       version: '2.17.2',
       getStatus: async () => ({ healthy: true, enabled: true, language: 'en' }),
       onSetSettings: async () => { sideEffects++; return { macAutoRelaunch: false }; },
-      onRelaunch: async () => { sideEffects++; return { scheduled: true }; },
-      onInstallUpdate: async () => { sideEffects++; return { status: 'preparing' }; },
-      onUpdateStatus: async () => ({ status: 'idle' })
+      onRelaunch: async () => { sideEffects++; return { scheduled: true }; }
     });
     try {
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/preload.js`)).status, 200);
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/status`)).status, 401);
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/status?token=`)).status, 401);
-      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/status`)).status, 401);
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-sidecar-token': '' },
@@ -1504,11 +1471,6 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{}'
-      })).status, 401);
-      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/install`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: '2.18.0' })
       })).status, 401);
       assert.equal(sideEffects, 0);
     } finally {
@@ -1559,53 +1521,6 @@ test('Issue #157 & PR #158: resolveMacSourceApp and resolveAntigravityExecutable
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('Issue #151: startSidecarWebUi maps RATE_LIMITED to HTTP 429 and renderAuxPaneHtml uses localized rateLimited copy', async () => {
-  const freePort = await new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  });
-  const token = 'rate-limit-test-token';
-  const makeRateErr = () => Object.assign(new Error('检查次数过多，请稍后重试'), { code: 'RATE_LIMITED' });
-  const close = await startSidecarWebUi({
-    port: freePort,
-    token,
-    version: '2.17.2',
-    getStatus: async () => ({ healthy: false, enabled: true, language: 'en' }),
-    onCheckUpdate: async () => { throw makeRateErr(); },
-    onInstallUpdate: async () => { throw makeRateErr(); },
-    onUpdateStatus: async () => ({ status: 'idle' })
-  });
-  try {
-    const installRes = await fetch(`http://127.0.0.1:${freePort}/api/update/install`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': token },
-      body: JSON.stringify({ version: '2.18.0' })
-    });
-    assert.equal(installRes.status, 429);
-    const installBody = await installRes.json();
-    assert.equal(installBody.code, 'RATE_LIMITED');
-    assert.equal(installBody.status, 'rate-limited');
-
-    const checkRes = await fetch(`http://127.0.0.1:${freePort}/api/update/check`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': token },
-      body: '{}'
-    });
-    assert.equal(checkRes.status, 429);
-    const checkBody = await checkRes.json();
-    assert.equal(checkBody.code, 'RATE_LIMITED');
-    assert.equal(checkBody.status, 'rate-limited');
-
-    const html = renderAuxPaneHtml({ version: '2.17.2', language: 'en' });
-    assert.ok(html.includes("rateLimited: 'Too many checks. Try again later.'"));
-    assert.ok(html.includes("data?.code === 'RATE_LIMITED' || data?.status === 'rate-limited' || res.status === 429"));
-    assert.ok(html.includes('updateFeedback.textContent = t.rateLimited;'));
-  } finally {
-    await close();
   }
 });
 

@@ -450,7 +450,7 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
   assert.equal(remotePath.errorCode, 'SSH_UNSUPPORTED');
 });
 
-test('dashboard includes safety telemetry only when enabled on the local device and versions new log data', async t => {
+test('dashboard includes safety telemetry only when enabled and versions new log data', async t => {
   const app = mkdtempSync(join(tmpdir(), 'agy-safety-host-'));
   t.after(() => rmSync(app, { recursive: true, force: true }));
   const logs = join(app, 'logs');
@@ -488,9 +488,6 @@ test('dashboard includes safety telemetry only when enabled on the local device 
   assert.equal(reads.mock.callCount(), 0);
 
   settings.includeSafetyMonitor = true;
-  const remoteDevice = await dashboard({ deviceFilter: 'remote-device' });
-  assert.equal(remoteDevice.requests.some(r => r.source === 'safety'), false);
-  assert.equal(reads.mock.callCount(), 0);
   const enabled = await dashboard();
   const safety = enabled.requests.filter(r => r.source === 'safety');
   assert.equal(safety.length, 2);
@@ -653,7 +650,7 @@ test('dashboard RPC skips retransmitting row arrays when knownDataVersion matche
     env,
     settings: { includeCliUsage: false, includeSafetyMonitor: false },
     evaluateProbe: () => ({ result: { value: { isHub: true } } }),
-    options: { usageSync: { mergedDashboard: () => currentData } }
+    options: { dashboardSource: { mergedDashboard: () => currentData } }
   });
 
   const first = await rpc('dashboard', undefined, { force: false });

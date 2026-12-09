@@ -313,23 +313,13 @@ test('Issue #275 Item 1a: Project & Model cross-filtering, dismissible active fi
   assert.equal(ui.find(tree, 'agy-model-row-claude-opus-5-5').props['data-dim'], 'true');
   assert.ok(ui.find(tree, 'agy-overview-chip-model'));
 
-  // Combine with project filter '/work/beta' + device filter 'dev-2' -> 1 request + Clear All button
+  // Combine with project filter '/work/beta' -> 1 request + Clear All button
   ui.find(tree, 'agy-project-row-0').props.onClick();
   tree = ui.renderOverview(dash);
-  ui.find(tree, 'agy-device-distribution-row-dev-2').props.onClick();
-  tree = ui.renderOverview(dash);
   assert.equal(kpiReqVal(tree), '1');
-  assert.ok(ui.find(tree, 'agy-overview-chip-device'));
   assert.ok(ui.find(tree, 'agy-overview-chip-project'));
   assert.ok(ui.find(tree, 'agy-overview-chip-model'));
   assert.ok(ui.find(tree, 'agy-overview-chips-clear-all'));
-
-  // Clear device chip alone -> device returns to all while project + model remain
-  ui.find(tree, 'agy-overview-chip-device-clear').props.onClick();
-  tree = ui.renderOverview(dash);
-  assert.equal(ui.find(tree, 'agy-overview-chip-device'), null);
-  assert.ok(ui.find(tree, 'agy-overview-chip-project'));
-  assert.ok(ui.find(tree, 'agy-overview-chip-model'));
 
   // Stale filter reset: switch range from 30d to 'today' where '/work/beta' does NOT exist!
   ui.find(tree, 'agy-range-today').props.onClick();
@@ -539,7 +529,7 @@ test('Issue #275 Item 2: Model statistics TTFT P50/P90 sub-second tooltip and To
   zhUi.dispose();
 });
 
-test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage/Device distributions split into 2 compact side-by-side cards', () => {
+test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribution splits into 2 compact side-by-side cards', () => {
   const day = 86_400_000;
   const now = Date.now();
   const sampleReq = (ts, extra = {}) => ({
@@ -608,33 +598,9 @@ test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage/Device di
     assert.ok(ui.collectText(dist).includes('No pricing data'));
     ui.dispose();
   }
-
-  // 4. Device distribution also splits cleanly into 2 compact cards
-  {
-    const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
-    const tree = ui.renderOverview({
-      devices: [
-        { deviceId: 'dev-1', deviceName: 'Desktop', isLocal: true },
-        { deviceId: 'dev-2', deviceName: 'Laptop', isLocal: false }
-      ],
-      requests: [
-        sampleReq(now - 5000, { id: 'd1', deviceId: 'dev-1', deviceName: 'Desktop' }),
-        sampleReq(now - 4000, { id: 'd2', deviceId: 'dev-2', deviceName: 'Laptop', isRemotePeer: true })
-      ]
-    });
-    const devDist = ui.find(tree, 'agy-device-distribution');
-    assert.ok(devDist.props.className.includes('pt-grid2'));
-    const devCards = ui.findAll(devDist, n => n.type === 'section' && n.props?.className === 'pt-card');
-    assert.equal(devCards.length, 2);
-    assert.ok(ui.collectText(devCards[0]).includes('设备 Token 分布'));
-    assert.ok(ui.collectText(devCards[1]).includes('设备费用分布'));
-    assert.ok(ui.find(devCards[0], 'agy-device-distribution-row-dev-2'));
-    assert.ok(ui.find(devCards[1], 'agy-device-distribution-cost-row-dev-2'));
-    ui.dispose();
-  }
 });
 
-test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total) & multi-account non-shared-pool weekly source note', () => {
+test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total) & multi-account weekly source note', () => {
   const now = Date.now();
 
   // 1. Partial unpriced -> shows coverage hint; 100% priced -> hides hint
@@ -671,7 +637,7 @@ test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total)
     enUi.dispose();
   }
 
-  // 2. Multi-account non-shared-pool weekly window source note
+  // 2. Multi-account weekly window source note
   {
     const accountsData = {
       activeId: 'a1',
@@ -689,12 +655,12 @@ test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total)
       ]
     };
 
-    const ui = createOverviewHarness(accountsData, { overviewRange: 'weeklyQuota', language: 'en', multiAccount: true, syncSharedQuotaPool: false });
+    const ui = createOverviewHarness(accountsData, { overviewRange: 'weeklyQuota', language: 'en', multiAccount: true });
     let tree = ui.renderOverview(multiDash);
     // Defaults to active account (alice@example.com) -> note hidden
     assert.equal(ui.find(tree, 'agy-weekly-source-note'), null);
 
-    // Switch to 'All accounts' while syncSharedQuotaPool is OFF & preset is weeklyQuota -> note SHOWN!
+    // Switch to 'All accounts' while preset is weeklyQuota -> note SHOWN!
     ui.find(tree, 'agy-overview-account-filter-all').props.onClick();
     tree = ui.renderOverview(multiDash);
     const note = ui.find(tree, 'agy-weekly-source-note');
@@ -705,12 +671,6 @@ test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total)
 
     // Switch range to 'today' -> note hidden
     ui.find(tree, 'agy-range-today').props.onClick();
-    tree = ui.renderOverview(multiDash);
-    assert.equal(ui.find(tree, 'agy-weekly-source-note'), null);
-
-    // Switch back to weeklyQuota and enable syncSharedQuotaPool -> note hidden
-    ui.find(tree, 'agy-range-weeklyQuota').props.onClick();
-    ui.setOptions({ syncSharedQuotaPool: true });
     tree = ui.renderOverview(multiDash);
     assert.equal(ui.find(tree, 'agy-weekly-source-note'), null);
     ui.dispose();

@@ -10,8 +10,6 @@ import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
 import { createExchangeRateStore } from '../../lib/pricing.mjs';
 import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
-import { checkForUpdates } from '../../lib/updates.mjs';
-import { startUpdate, updateStatus } from '../../lib/update-manager.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
 
@@ -27,7 +25,6 @@ const isDirectRun = (() => {
 
 if (isDirectRun) {
   const paths = installationPaths();
-  await updateStatus(paths.home);
   const settings = createSettingsStore(paths.data);
   const fxStore = createExchangeRateStore(paths.data, { home: paths.home, env: process.env });
   const initCurrency = settings.get().currency;
@@ -106,8 +103,7 @@ if (isDirectRun) {
         macAutoRelaunch: current.macAutoRelaunch !== false,
         officePreview: !remoteSsh && current.enabled !== false && current.officePreview === true,
         mode: remoteSsh ? 'ssh-remote' : 'local',
-        manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home }),
-        update: await updateStatus(paths.home, version)
+        manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home })
       };
     },
     onRelaunch: async () => {
@@ -123,12 +119,6 @@ if (isDirectRun) {
       if (next.currency && next.currency !== 'USD') void fxStore.refresh({ currency: next.currency }).catch(() => {});
       return next;
     },
-    onCheckUpdate: () => {
-      const current = settings.get();
-      return checkForUpdates({ currentVersion: version, channel: current.updateChannel, language: current.language, home: paths.home });
-    },
-    onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion, channel: settings.get().updateChannel, home: paths.home }),
-    onUpdateStatus: () => updateStatus(paths.home, version),
     getAllowedWorkspaceRoots: () => remoteSsh ? [] : stop.getAllowedWorkspaceRoots(),
     isOfficePreviewEnabled: () => !remoteSsh && Boolean(settings.get().enabled && settings.get().officePreview)
   }).catch(() => async () => {});
