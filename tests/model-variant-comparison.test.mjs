@@ -159,7 +159,7 @@ test('Overview Model statistics renders collapsible variant sub-rows, guards key
     HC: 'popover', IC: 'popover-trigger', JC: 'popover-content', kT: 'select', lT: 'select-trigger', mT: 'select-menu', nT: 'select-item'
   });
   vm.runInContext(i18nCode, ctx);
-  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects, classifyModelRouting, annotateModelRoutingSwitches, summarizeResponseModels, summarizeModelVariants }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown }; })();`, ctx);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects, classifyModelRouting, annotateModelRoutingSwitches, summarizeResponseModels, summarizeModelVariants }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown }; })();`, ctx);
   vm.runInContext(panelsCode, ctx);
 
   const opts = { enabled: true, language: 'zh-CN', overviewRange: '30d', multiAccount: false, syncSharedQuotaPool: false };

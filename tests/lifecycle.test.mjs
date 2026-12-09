@@ -16,6 +16,7 @@ import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,atomicJ
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 import {startNativeIntegration} from '../lib/native-host.mjs';
+import {pluginDataDir} from '../lib/paths.mjs';
 
 const original=collectPackage(resolve('.')),stop=async()=>{};
 test('发布包排除本地字体验证记录和效果图目录', () => {
@@ -590,5 +591,33 @@ test('Issue #454 & #461: non-ASCII home supports occupied in-place overwrite ins
       await exited;
     }
     s.clean();
+  }
+});
+
+test('every default data directory points at plugin_data/agy-tools and no legacy agy-powertools path, id or env name remains', () => {
+  const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
+  const suffix = join('plugin_data', 'agy-tools');
+  assert.ok(pluginDataDir().endsWith(suffix), pluginDataDir());
+  // 默认路径写在各模块的参数默认值里，没有统一导出；用隔离 HOME 的子进程取 settings 的真实默认目录，其余模块扫描源码字面量。
+  const home = mkdtempSync(join(tmpdir(), 'agy-default-dir-'));
+  try {
+    const probe = spawnSync(process.execPath, ['--input-type=module', '-e',
+      "import {createSettingsStore} from './lib/settings.mjs';createSettingsStore().set({});"], { cwd: root, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8' });
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.equal(existsSync(join(home, '.gemini', 'antigravity', suffix, 'settings.json')), true);
+    assert.equal(existsSync(join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools')), false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+  const files = [];
+  const walk = dir => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, entry.name); if (entry.isDirectory()) walk(path); else if (/\.(?:mjs|js)$/.test(entry.name)) files.push(path); } };
+  for (const dir of ['lib', 'scripts', 'sidecars']) walk(join(root, dir));
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /plugin_data['",\s/\\]+agy-powertools/, file);
+    assert.doesNotMatch(text, /plugins['",\s/\\]+agy-powertools/, file);
+    assert.doesNotMatch(text, /AGY_POWERTOOLS_/, file);
+    assert.doesNotMatch(text, /id\s*[:=]\s*'agy-powertools'/, file);
+  }
+  for (const name of ['native-host.mjs', 'analytics.mjs', 'quota.mjs', 'launcher.mjs']) {
+    assert.ok(files.includes(join(root, 'lib', name)), name);
   }
 });

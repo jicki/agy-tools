@@ -239,94 +239,6 @@ test('Issue #264: buildSessionPayload computes multi-model breakdown while hidin
   assert.deepEqual(singlePayload.modelBreakdown, []);
 });
 
-test('Issue #282: session.exportMarkdown RPC validates conversationId, exports local transcripts without writing to disk and rejects SSH windows', async t => {
-  const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-export-md-'));
-  const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
-  process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
-  t.after(() => {
-    if (previous === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
-    else process.env.ANTIGRAVITY_APP_DATA_DIR = previous;
-    rmSync(appDataDir, { recursive: true, force: true });
-  });
-
-  const cid = 'conv-export-282';
-  const brainDir = join(appDataDir, 'brain', cid);
-  const logs = join(brainDir, '.system_generated', 'logs');
-  mkdirSync(logs, { recursive: true });
-  writeFileSync(join(logs, 'transcript.jsonl'), [
-    JSON.stringify({ step_index: 0, type: 'USER_INPUT', created_at: '2026-05-03T01:00:00Z', content: 'Summarize build steps' }),
-    JSON.stringify({
-      step_index: 1,
-      type: 'PLANNER_RESPONSE',
-      created_at: '2026-05-03T01:00:01Z',
-      model: 'Gemini 4 Neon (High)',
-      input_tokens: 150,
-      output_tokens: 80,
-      thinking: 'Inspect package scripts first.',
-      content: 'Run `npm test` to verify everything.',
-      tool_calls: [{ name: 'read_file', args: { Path: 'package.json' } }]
-    }),
-    JSON.stringify({ step_index: 2, type: 'GENERIC', created_at: '2026-05-03T01:00:02Z', content: 'ok' })
-  ].join('\n') + '\n');
-
-  const { rpc } = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-
-  // 1. Valid local conversation export (default + with tools & thinking)
-  const cleanRes = await rpc('session.exportMarkdown', undefined, { conversationId: cid, title: 'Build Guide' });
-  assert.equal(cleanRes.ok, true);
-  assert.equal(cleanRes.turnCount, 1);
-  assert.match(cleanRes.filename, /^Build-Guide-\d{8}-\d{4}\.md$/);
-  assert.ok(cleanRes.markdown.includes('# Build Guide'));
-  assert.ok(cleanRes.markdown.includes('Run `npm test` to verify everything.'));
-  assert.equal(cleanRes.markdown.includes('### Tools'), false);
-  assert.equal(cleanRes.markdown.includes('<details><summary>Thinking</summary>'), false);
-
-  const fullRes = await rpc('session.exportMarkdown', undefined, {
-    conversationId: cid,
-    includeTools: true,
-    includeThinking: true,
-    title: 'Build Guide'
-  });
-  assert.equal(fullRes.ok, true);
-  assert.ok(fullRes.markdown.includes('### Tools'));
-  assert.ok(fullRes.markdown.includes('`read_file`'));
-  assert.ok(fullRes.markdown.includes('<details><summary>Thinking</summary>\n\nInspect package scripts first.\n\n</details>'));
-
-  const pathFor = conversationId => rpc('session.conversationPath', undefined, { conversationId });
-  assert.equal((await pathFor(cid)).path, join(logs, 'transcript.jsonl'));
-  renameSync(join(logs, 'transcript.jsonl'), join(logs, 'transcript_full.jsonl'));
-  assert.equal((await pathFor(cid)).path, join(logs, 'transcript_full.jsonl'));
-  assert.equal((await pathFor('missing-transcript')).path, join(appDataDir, 'brain', 'missing-transcript', '.system_generated', 'logs'));
-  assert.equal((await pathFor('../escape')).errorCode, 'INVALID_CONVERSATION_ID');
-
-  // Never writes any exported file into brain/scratch on disk
-  assert.deepEqual(readdirSync(brainDir), ['.system_generated']);
-
-  // 2. Rejects missing or invalid conversationId strictly
-  for (const badId of [undefined, '', '  ', '../etc/passwd', 'conv/sub', 'conv\\sub', 'conv id', 12345]) {
-    const res = await rpc('session.exportMarkdown', undefined, { conversationId: badId });
-    assert.ok(res.error, `expected rejection for ${JSON.stringify(badId)}`);
-    assert.equal(res.errorCode, 'INVALID_CONVERSATION_ID');
-  }
-
-  // 3. Rejects missing conversation with EMPTY_CONVERSATION
-  const missing = await rpc('session.exportMarkdown', undefined, { conversationId: 'does-not-exist-282' });
-  assert.ok(missing.error);
-  assert.equal(missing.errorCode, 'EMPTY_CONVERSATION');
-
-  // 4. SSH remote windows are rejected: there is no remote telemetry bridge any more
-  const sshHostState = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } })
-  });
-  const remoteRes = await sshHostState.rpc('session.exportMarkdown', undefined, { conversationId: 'remote-conv-1' });
-  assert.equal(remoteRes.errorCode, 'SSH_UNSUPPORTED');
-  const remotePath = await sshHostState.rpc('session.conversationPath', undefined, { conversationId: 'remote-conv-1' });
-  assert.equal(remotePath.errorCode, 'SSH_UNSUPPORTED');
-});
-
-
 test('sendHostReply keeps small replies inline, splits large replies on surrogate boundaries, and handles abort/errors', async () => {
   assert.equal(CDP_REPLY_CHUNK_CHARS, 4 * 1024 * 1024);
 
@@ -597,7 +509,7 @@ test('Issue #470: settings.set/reset broadcasts syncSettings to all Hub windows 
   const portFile = join(dataDir, 'DevToolsActivePort');
   writeFileSync(portFile, '54999');
   writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, localizeHostUi: true }));
-  const hub1Target = { id: 'hub-1', type: 'page', url: `${origin}/powertools`, title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-1' };
+  const hub1Target = { id: 'hub-1', type: 'page', url: `${origin}/agy-tools`, title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-1' };
   const hub2Target = { id: 'hub-2', type: 'page', url: `${origin}/`, title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-2' };
   const swarmTarget = { id: 'swarm-1', type: 'iframe', url: 'plugin://swarm--swarm_board-1/index.html', title: 'Swarm', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/swarm-1' };
   t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [hub1Target, hub2Target, swarmTarget] }));

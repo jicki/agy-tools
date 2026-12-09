@@ -18,7 +18,7 @@ const hash = nativeBundleHash();
 const token = 'a'.repeat(48);
 const healthUrl = 'http://127.0.0.1:45679/health';
 const origin = 'https://127.0.0.1:45680';
-const healthy = { id: 'agy-powertools', version, healthy: true };
+const healthy = { id: 'agy-tools', version, healthy: true };
 const rendererReady = { ...healthy, verification: 'renderer' };
 const healthTimeout = () => { throw new DOMException('Test health timeout', 'TimeoutError'); };
 
@@ -26,7 +26,7 @@ function runtimeFixture(t, pid = process.pid) {
   const directory = mkdtempSync(join(tmpdir(), 'agy-runtime-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, `${pid}-aced.json`);
-  const record = { id: 'agy-powertools', version, port: 45679, token };
+  const record = { id: 'agy-tools', version, port: 45679, token };
   writeFileSync(file, JSON.stringify(record));
   return { directory, file, record };
 }

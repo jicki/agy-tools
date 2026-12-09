@@ -170,7 +170,7 @@ test('annotateModelRoutingSwitches handles 1-2s polling lag tolerance and distin
 
   const rows = [
     { id: 'r1', conversationId: 'c1', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon', timestampMs: 1_040_000, accountEmail: 'a@example.com' },
-    // Switched 2.2s BEFORE Powertools polled sinceMs (1_052_200), so accountEmail still reads old account.
+    // Switched 2.2s BEFORE agy-tools polled sinceMs (1_052_200), so accountEmail still reads old account.
     { id: 'r2', conversationId: 'c1', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-a', timestampMs: 1_050_000, accountEmail: 'a@example.com' },
     // Auxiliary compaction row ignored.
     { id: 'cp', conversationId: 'c1', kind: 'compaction', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-hydrogen', timestampMs: 1_100_000 },

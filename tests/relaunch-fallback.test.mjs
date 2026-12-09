@@ -99,7 +99,7 @@ function createSidecarDomSandbox(html, { fetchImpl, clock = Date }) {
   return { elements, timeouts, intervals };
 }
 
-test('Paused sidecar card can re-enable Powertools and reveal restart without a debug connection', async t => {
+test('Paused sidecar card can re-enable agy-tools and reveal restart without a debug connection', async t => {
   let enabled = false;
   const patches = [];
   const port = await new Promise((resolve, reject) => {
@@ -134,10 +134,10 @@ test('Paused sidecar card can re-enable Powertools and reveal restart without a 
   await intervals.find(interval => interval.ms === 3000).fn();
   const reenable = elements.get('reenable-btn');
   const restart = elements.get('relaunch-btn');
-  assert.equal(elements.get('title').textContent, 'Powertools is paused');
+  assert.equal(elements.get('title').textContent, 'agy-tools is paused');
   assert.equal(elements.get('primary-actions').hidden, false);
   assert.equal(reenable.hidden, false);
-  assert.equal(reenable.textContent, 'Re-enable Powertools');
+  assert.equal(reenable.textContent, 'Re-enable agy-tools');
   assert.equal(restart.hidden, true);
 
   await reenable.trigger('click');

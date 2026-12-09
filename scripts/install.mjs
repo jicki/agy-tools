@@ -14,10 +14,7 @@ try{
       console.log(`警告：${result.sidecarNodeWarning}`);
     }
     if(process.platform==='darwin'){
-      if(result.removedLegacyMacApps?.length){
-        console.log('已自动清理旧版冗余启动器 Antigravity (Powertools).app。');
-      }
-      console.log('macOS 提示：以后直接正常打开原版 Antigravity 即可，冷启动无调试端口时会自动带参数重启一次启用插件（可在设置或右侧 Powertools 面板关闭自动重启并改为手动点击重启）。');
+      console.log('macOS 提示：以后直接正常打开原版 Antigravity 即可，冷启动无调试端口时会自动带参数重启一次启用插件（可在设置或右侧 agy-tools 面板关闭自动重启并改为手动点击重启）。');
     }
   }
 }catch(error){console.error('安装失败：'+error.message);process.exitCode=1;}

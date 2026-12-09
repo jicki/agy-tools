@@ -41,7 +41,7 @@ async function launchInspectChild(script) {
   };
 }
 
-test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves all signatures, hooks 4 IIFE functions, and survives hot-reload', async t => {
+test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves all signatures, hooks the menu builder IIFE function, and survives hot-reload', async t => {
   const childScript = `
     globalThis.React = { forwardRef: fn => ({ $$typeof: Symbol.for('react.forward_ref'), render: fn }), memo: fn => ({ $$typeof: Symbol.for('react.memo'), type: fn }) };
     globalThis.ReactDOM = { createRoot: () => ({ render() {}, unmount() {} }) };
@@ -152,7 +152,7 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   const resolvedRes = await client.send('Runtime.evaluate', {
     expression: `(() => {
       const r = __agyResolveNativeBindings([]);
-      return { names: r.names, hasI: Boolean(r.bindings.I?.CascadeConfigSchema), hasYF: Boolean(r.bindings.YF?.ConversationAnnotationsSchema), hasClone: typeof r.bindings.tc === 'function' };
+      return { names: r.names, hasI: Boolean(r.bindings.I?.CascadeConfigSchema), hasYF: Boolean(r.bindings.YF?.ConversationAnnotationsSchema) };
     })()`,
     returnByValue: true
   });
@@ -160,18 +160,13 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   const resolved = resolvedRes.result.value;
   assert.equal(resolved.hasI, true);
   assert.equal(resolved.hasYF, true);
-  assert.equal(resolved.hasClone, true);
-  assert.equal(resolved.names.resolve, 'hid');
-  assert.equal(resolved.names.segment, 'xsd');
   assert.equal(resolved.names.menu, 'VId');
-  assert.equal(resolved.names.sidebarItems, 'm5c');
-  assert.equal(resolved.names.tc, 'hd');
 
   // 4. installClosedBundleHooks installs trampolines into the 'use strict' IIFE closure
-  const hookNames = [resolved.names.resolve, resolved.names.segment, resolved.names.menu, resolved.names.sidebarItems];
+  const hookNames = [resolved.names.menu];
   const hookRes = await installClosedBundleHooks(client, hookNames);
   assert.equal(hookRes.ok, true);
-  assert.deepEqual(hookRes.hooked.sort(), ['VId', 'hid', 'm5c', 'xsd']);
+  assert.deepEqual(hookRes.hooked, ['VId']);
   assert.deepEqual(hookRes.failed, []);
 
   // Delete temporary __agyScopeExports just like boot() does after finishing
@@ -180,22 +175,14 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   // 5. Mutating globalThis.__agyScopeHooks intercepts calls originating INSIDE the closed IIFE!
   const hookedCall = await client.send('Runtime.evaluate', {
     expression: `(() => {
-      const origHid = globalThis.__agyScopeHooks.hid;
-      globalThis.__agyScopeHooks.hid = arg => ({ ...origHid(arg), hookedByPowertools: true });
       const origVId = globalThis.__agyScopeHooks.VId;
-      globalThis.__agyScopeHooks.VId = (id, opts) => [...origVId(id, opts), { id: 'agy-export-md' }];
-      const origM5c = globalThis.__agyScopeHooks.m5c;
-      globalThis.__agyScopeHooks.m5c = args => [...origM5c(args), { type: 'custom-limit' }];
-      const origXsd = globalThis.__agyScopeHooks.xsd;
-      globalThis.__agyScopeHooks.xsd = arg => ({ ...origXsd(arg), body: { type: 'inline' } });
+      globalThis.__agyScopeHooks.VId = (id, opts) => [...origVId(id, opts), { id: 'agy-native-fork' }];
       return globalThis.__callInternalHooks();
     })()`,
     returnByValue: true
   });
-  assert.equal(hookedCall.result.value.resolved.hookedByPowertools, true);
-  assert.equal(hookedCall.result.value.segment.body.type, 'inline');
-  assert.equal(hookedCall.result.value.menu.at(-1).id, 'agy-export-md');
-  assert.equal(hookedCall.result.value.sidebar.at(-1).type, 'custom-limit');
+  assert.equal(hookedCall.result.value.menu.at(-1).id, 'agy-native-fork');
+  assert.equal(hookedCall.result.value.segment.body.type, 'collapsible');
 
   // 6. Hot-reload / re-attach on the SAME window reuses originals (never fooled by trampolines) & reuses trampolines without re-pausing!
   const reExport = await exportClosedBundleScope(client, { declaredNames: extractedNames });
@@ -205,25 +192,19 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
     expression: `(() => __agyResolveNativeBindings([]).names)()`,
     returnByValue: true
   });
-  assert.equal(reResolve.result.value.resolve, 'hid');
-  assert.equal(reResolve.result.value.segment, 'xsd');
   assert.equal(reResolve.result.value.menu, 'VId');
-  assert.equal(reResolve.result.value.sidebarItems, 'm5c');
 
   const reHook = await installClosedBundleHooks(client, hookNames);
   assert.equal(reHook.ok, true);
   assert.deepEqual(reHook.hooked, []);
-  assert.deepEqual(reHook.reused.sort(), ['VId', 'hid', 'm5c', 'xsd']);
+  assert.deepEqual(reHook.reused, ['VId']);
 
   // After re-attach resets __agyScopeHooks back to originals, internal calls return original unhooked output!
   const restoredCall = await client.send('Runtime.evaluate', {
     expression: 'globalThis.__callInternalHooks()',
     returnByValue: true
   });
-  assert.equal(restoredCall.result.value.resolved.hookedByPowertools, undefined);
-  assert.equal(restoredCall.result.value.segment.body.type, 'collapsible');
   assert.equal(restoredCall.result.value.menu.length, 1);
-  assert.equal(restoredCall.result.value.sidebar.length, 1);
 });
 
 test('exportClosedBundleScope and installClosedBundleHooks degrade safely when anchor or Debugger is unavailable', async () => {

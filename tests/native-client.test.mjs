@@ -753,7 +753,7 @@ test('deleteConversation calls deleteCascadeTrajectory with positional string co
   adapter.dispose();
 });
 
-test('Issue #470: defaultBranchTitle follows Powertools language when localizeHostUi keeps host in English', async () => {
+test('Issue #470: defaultBranchTitle follows agy-tools language when localizeHostUi keeps host in English', async () => {
   const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
   const feedback = [];
   const makeNode = () => ({

@@ -71,7 +71,7 @@ export function buildMacDirectLaunchPlan({
     throw new Error('Antigravity.app was not found in /Applications or ~/Applications.');
   }
 
-  const resolvedDataDir = dataDir || join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+  const resolvedDataDir = dataDir || join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-tools');
   const targetEnv = buildMacTargetEnv(env);
   const forwardedArgs = (Array.isArray(extraArgs) ? extraArgs : [])
     .filter(arg => typeof arg === 'string' && arg.length > 0 && !/^-psn_/i.test(arg));

@@ -7,7 +7,7 @@ import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore } from '../../lib/settings.mjs';
-import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
+import { createColdStartRelaunchCoordinator, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
@@ -25,23 +25,11 @@ const isDirectRun = (() => {
 if (isDirectRun) {
   const paths = installationPaths();
   const settings = createSettingsStore(paths.data);
-  const remoteSsh = isRemoteSshEnvironment();
-  let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false;
+  let missingPortPolls = 0, everConnectedDebugPort = false;
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
     dataDir: paths.data,
     home: paths.home
   });
-  const scheduleHealLaunchers = () => {
-    if (shortcutsHealed) return;
-    shortcutsHealed = true;
-    const run = () => {
-      if (settings.get().enabled === false) return;
-      if (relaunchCoordinator.isScheduled()) return;
-      try { configureLaunchers({ home: paths.home, dataDir: paths.data }); } catch {}
-    };
-    const t = setTimeout(run, 0);
-    t.unref?.();
-  };
   const stop = startNativeIntegration({
     parseSessionData,
     settings,
@@ -57,11 +45,10 @@ if (isDirectRun) {
       }
     },
     onMissingDebugPort() {
-      if (remoteSsh || everConnectedDebugPort) return;
+      if (everConnectedDebugPort) return;
       const current = settings.get();
       if (current.enabled === false) return;
       missingPortPolls++;
-      scheduleHealLaunchers();
       if (current.enabled !== false && missingPortPolls >= 2) {
         if (process.platform === 'darwin') {
           const autoRes = relaunchCoordinator.attemptMac({
@@ -92,12 +79,10 @@ if (isDirectRun) {
         enabled: current.enabled !== false,
         language: 'zh-CN',
         platform: process.platform,
-        mode: remoteSsh ? 'ssh-remote' : 'local',
-        manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home })
+        manualCommand: manualLaunchCommand({ home: paths.home })
       };
     },
     onRelaunch: async () => {
-      if (remoteSsh) return { scheduled: false, reason: 'ssh-remote' };
       const scheduled = scheduleRelaunchWithDebugPort({ dataDir: paths.data, home: paths.home });
       return verifyRelaunchStarted(scheduled, { dataDir: paths.data });
     },
@@ -105,7 +90,7 @@ if (isDirectRun) {
       const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
       return settings.set(nextPatch);
     },
-    getAllowedWorkspaceRoots: () => remoteSsh ? [] : stop.getAllowedWorkspaceRoots()
+    getAllowedWorkspaceRoots: () => stop.getAllowedWorkspaceRoots()
   }).catch(() => async () => {});
   sidecarOrigin = closeWebUi.origin || '';
   const stopWithFlush = async opts => {

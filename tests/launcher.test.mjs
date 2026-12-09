@@ -10,12 +10,7 @@ import { pathToFileURL } from 'node:url';
 import {
   injectDebugArg,
   removeDebugArg,
-  patchDesktopEntry,
-  unpatchDesktopEntry,
-  configureLaunchers,
-  restoreLaunchers,
   resolveAntigravityExecutable,
-  resolveMacSourceApp,
   manualLaunchCommand,
   shouldPromptPostUpdate,
   shouldAutoRelaunchMac,
@@ -23,9 +18,6 @@ import {
   recordDebugPortReady,
   scheduleRelaunchWithDebugPort,
   verifyRelaunchStarted,
-  isRemoteSshEnvironment,
-  MAC_DIRECT_LAUNCHER_BUNDLE_ID,
-  MAC_DIRECT_LAUNCHER_NAME
 } from '../lib/launcher.mjs';
 import { startSidecarWebUi, renderAuxPaneHtml } from '../lib/sidecar-ui.mjs';
 
@@ -38,56 +30,11 @@ test('injectDebugArg and removeDebugArg preserve user arguments and avoid duplic
   assert.equal(removeDebugArg('--remote-debugging-port=9222'), '--remote-debugging-port=9222');
 });
 
-test('Linux desktop launcher override patches and restores cleanly in sandbox', () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-launcher-linux-'));
-  try {
-    const home = join(root, 'home'), dataDir = join(root, 'data'), sysApps = join(root, 'sys-apps');
-    mkdirSync(sysApps, { recursive: true });
-    writeFileSync(join(sysApps, 'antigravity.desktop'), '[Desktop Entry]\nName=Antigravity\nExec=/opt/Antigravity/antigravity %U\nType=Application\n');
-    const created = configureLaunchers({ home, dataDir, platform: 'linux', sandbox: true, systemApplicationsDir: sysApps });
-    const userFile = join(home, '.local', 'share', 'applications', 'antigravity.desktop');
-    assert.equal(created.updated.length, 1);
-    assert.equal(created.macApp, undefined);
-    assert.equal(created.iconConfigured, undefined);
-    assert.equal(existsSync(join(home, 'Applications', 'Antigravity (Powertools).app')), false);
-    assert.match(readFileSync(userFile, 'utf8'), /Exec=\/opt\/Antigravity\/antigravity --remote-debugging-port=0 %U/);
-
-    const restored = restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
-    assert.equal(restored.restored.length, 1);
-    assert.equal(existsSync(userFile), false);
-
-    mkdirSync(join(home, '.local', 'share', 'applications'), { recursive: true });
-    writeFileSync(userFile, '[Desktop Entry]\nExec="/opt/Antigravity App/antigravity" --ozone-platform=wayland %U\n');
-    configureLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
-    assert.match(readFileSync(userFile, 'utf8'), /Exec="\/opt\/Antigravity App\/antigravity" --remote-debugging-port=0 --ozone-platform=wayland %U/);
-    restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
-    assert.equal(readFileSync(userFile, 'utf8'), '[Desktop Entry]\nExec="/opt/Antigravity App/antigravity" --ozone-platform=wayland %U\n');
-    assert.equal(patchDesktopEntry('[Desktop Entry]\nExec=/usr/bin/firefox %u\n').changed, false);
-    assert.equal(unpatchDesktopEntry('[Desktop Entry]\nExec=/usr/bin/firefox %u\n').changed, false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('macOS removes legacy duplicate launcher app, auto-relaunches with circuit breaker, and respects opt-out', () => {
+test('macOS auto-relaunch guards respect opt-out, session identity, cooldown and the circuit breaker', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-launcher-mac-'));
   try {
     const home = join(root, 'home'), dataDir = join(root, 'data');
-    const legacyApp = join(home, 'Applications', 'Antigravity (Powertools).app');
-    mkdirSync(join(legacyApp, 'Contents', 'MacOS'), { recursive: true });
-    writeFileSync(join(legacyApp, 'Contents', 'MacOS', 'launcher'), '#!/bin/sh\n', 'utf8');
-    writeFileSync(join(legacyApp, 'Contents', 'Info.plist'), `<key>CFBundleIdentifier</key><string>${MAC_DIRECT_LAUNCHER_BUNDLE_ID}</string>`);
-
-    // configureLaunchers on macOS no longer creates a duplicate .app and cleans up legacy ones
-    const res = configureLaunchers({ home, dataDir, platform: 'darwin', sandbox: true });
-    assert.deepEqual(res.updated, []);
-    assert.deepEqual(res.removedLegacyMacApps, [legacyApp]);
-    assert.equal(existsSync(legacyApp), false);
-
-    // Second run stays clean without creating any wrapper app
-    const res2 = configureLaunchers({ home, dataDir, platform: 'darwin', sandbox: true });
-    assert.deepEqual(res2.removedLegacyMacApps, []);
-    assert.equal(existsSync(legacyApp), false);
+    mkdirSync(home, { recursive: true });
 
     // Auto-relaunch guards: disabled / non-interactive / same session / cooldown / 2x circuit breaker / reset
     const appBundle = join(root, 'Antigravity.app');
@@ -131,55 +78,6 @@ test('macOS removes legacy duplicate launcher app, auto-relaunches with circuit 
     const recovered = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5004' }, enabled: true, now: now + 390_000, relaunch: fakeRelaunch });
     assert.equal(recovered.relaunched, true);
     assert.equal(launches, 3);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('macOS configure and restore only remove owned launcher bundles directly in Applications', () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-launcher-ownership-'));
-  try {
-    for (const operation of [configureLaunchers, restoreLaunchers]) {
-      const home = join(root, operation.name);
-      const dataDir = join(home, 'data');
-      const apps = join(home, 'Applications');
-      const owned = join(apps, MAC_DIRECT_LAUNCHER_NAME);
-      const outside = join(home, 'Documents', MAC_DIRECT_LAUNCHER_NAME);
-      const nested = join(apps, 'backups', MAC_DIRECT_LAUNCHER_NAME);
-      const otherApp = join(apps, 'Other.app');
-      const directory = join(home, 'Documents', 'files');
-      const linkedDir = join(apps, 'linked');
-      for (const path of [owned, outside, nested, otherApp]) {
-        mkdirSync(join(path, 'Contents', 'Resources'), { recursive: true });
-        writeFileSync(join(path, 'Contents', 'Resources', '.agy-powertools-launcher'), MAC_DIRECT_LAUNCHER_BUNDLE_ID);
-      }
-      mkdirSync(directory);
-      symlinkSync(join(home, 'Documents'), linkedDir, 'junction');
-      mkdirSync(dataDir);
-      const stateFile = join(dataDir, 'launcher-state.json');
-      const survivors = [outside, nested, otherApp, directory, linkedDir, join(linkedDir, MAC_DIRECT_LAUNCHER_NAME)];
-      const writeState = () => writeFileSync(stateFile, JSON.stringify({ macApps: [null, 42, ...survivors], macDirectLauncherAppPath: outside }));
-      const run = () => (operation({ home, dataDir, platform: 'darwin', sandbox: true }));
-      writeState();
-      const result = run();
-      assert.deepEqual(result.removedLegacyMacApps ?? result.restored, [owned]);
-      assert.equal(existsSync(owned), false);
-      for (const path of survivors) assert.equal(existsSync(path), true, path);
-
-      writeState();
-      symlinkSync(outside, owned, 'junction');
-      const linked = run();
-      assert.deepEqual(linked.removedLegacyMacApps ?? linked.restored, []);
-      assert.equal(existsSync(owned), true);
-      assert.equal(existsSync(outside), true);
-
-      rmSync(owned, { recursive: true });
-      mkdirSync(owned);
-      writeState();
-      const unowned = run();
-      assert.deepEqual(unowned.removedLegacyMacApps ?? unowned.restored, []);
-      assert.equal(existsSync(owned), true);
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -252,7 +150,7 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
         AGY_PROXY_URL: 'http://127.0.0.1:7890',
         AGY_RELAUNCH_STALE: '1',
         AGY_ONBOARDING_EMAIL: 'stale@example.com',
-        AGY_POWERTOOLS_VERSION: '2.17.0',
+        AGY_TOOLS_VERSION: '2.17.0',
         USER_CUSTOM_KEEP: 'ok'
       },
       spawnProcess(cmd, args, opts) { spawned.push({ cmd, args, opts }); return { unref() {} }; }
@@ -269,7 +167,7 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     assert.equal(spawned[0].opts.env.AGY_PROXY_URL, undefined);
     assert.equal(spawned[0].opts.env.AGY_RELAUNCH_STALE, undefined);
     assert.equal(spawned[0].opts.env.AGY_ONBOARDING_EMAIL, undefined);
-    assert.equal(spawned[0].opts.env.AGY_POWERTOOLS_VERSION, undefined);
+    assert.equal(spawned[0].opts.env.AGY_TOOLS_VERSION, undefined);
     assert.equal(spawned[0].opts.env.USER_CUSTOM_KEEP, 'ok');
     assert.equal(spawned[0].opts.env.AGY_RELAUNCH_TARGET, appBundle);
 
@@ -359,12 +257,12 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
   });
   try {
     const html = renderAuxPaneHtml({ version: '2.13.0', language: 'zh-CN' });
-    assert.ok(html.includes('需要重启 Antigravity 以启用 Powertools 插件'));
+    assert.ok(html.includes('需要重启 Antigravity 以启用 agy-tools 插件'));
     assert.ok(html.includes('复制启动命令'));
     assert.equal(html.includes('检查插件更新'), false);
     assert.ok(html.includes('复制诊断信息'));
     assert.equal(html.includes('mac-auto-relaunch'), false);
-    assert.ok(!html.includes('Antigravity (Powertools).app'));
+    assert.ok(!html.includes('Antigravity (agy-tools).app'));
     assert.ok(html.includes('[hidden] { display: none !important; }'));
     assert.equal(html.includes('\u00b7'), false);
     const inlineScript = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
@@ -417,14 +315,6 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
     await close();
   }
 });
-
-test('isRemoteSshEnvironment detects headless SSH remote hosts without false positives on local desktop', () => {
-  assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
-  assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
-  assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', DISPLAY: ':0' } }), false);
-  assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), false);
-});
-
 
 test('relaunch scripts escalate lingering POSIX processes to SIGKILL and resolve Linux symlinks', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-harden-'));
@@ -547,337 +437,6 @@ test('cold-start coordinator schedules at most one macOS relaunch per session', 
   }
 });
 
-test('scripts/launch-macos.mjs builds the open plan, scrubs sidecar env, and keeps the debug flag', async () => {
-  const {
-    buildMacDirectLaunchPlan,
-    launchMacDirect,
-    sanitizeLaunchPlanForOutput,
-    parseMacLaunchCliArgs
-  } = await import('../scripts/launch-macos.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-mac-direct-'));
-  try {
-    const home = join(root, 'home');
-    const dataDir = join(root, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    const app = '/Applications/Antigravity.app';
-
-    const plan = buildMacDirectLaunchPlan({
-      platform: 'darwin',
-      home,
-      dataDir,
-      sourceApp: app,
-      env: {
-        HTTPS_PROXY: 'http://user-corp-proxy:8080',
-        ELECTRON_RUN_AS_NODE: '1',
-        NODE_OPTIONS: '--inspect',
-        NODE_USE_ENV_PROXY: '1',
-        ANTIGRAVITY_SIDECAR_TOKEN: 'secret-tok',
-        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000',
-        GITHUB_TOKEN: 'ghp_must_not_leak'
-      },
-      extraArgs: ['-psn_0_123456', '/Users/dev/project']
-    });
-    assert.equal(plan.command, '/usr/bin/open');
-    assert.deepEqual(plan.appArgs, ['--remote-debugging-port=0', '/Users/dev/project']);
-    assert.deepEqual(plan.primaryArgs, ['-a', app, '--args', '--remote-debugging-port=0', '/Users/dev/project']);
-    // 用户自己的系统代理环境变量保持原样，只清理 Electron / sidecar 相关变量。
-    assert.equal(plan.env.HTTPS_PROXY, 'http://user-corp-proxy:8080');
-    assert.equal(plan.env.ELECTRON_RUN_AS_NODE, undefined);
-    assert.equal(plan.env.NODE_OPTIONS, undefined);
-    assert.equal(plan.env.NODE_USE_ENV_PROXY, undefined);
-    assert.equal(plan.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
-    assert.equal(plan.env.ANTIGRAVITY_LS_ADDRESS, undefined);
-
-    const safeOut = sanitizeLaunchPlanForOutput(plan);
-    assert.equal(JSON.stringify(safeOut).includes('ghp_must_not_leak'), false);
-    assert.deepEqual(safeOut.primaryArgs, plan.primaryArgs);
-
-    const newInstancePlan = buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, sourceApp: app, newInstance: true, env: {} });
-    assert.deepEqual(newInstancePlan.primaryArgs, ['-n', '-a', app, '--args', '--remote-debugging-port=0']);
-
-    let dryCalls = 0;
-    const dryRes = launchMacDirect({
-      platform: 'darwin', home, dataDir, sourceApp: app, dryRun: true, env: {},
-      run: () => { dryCalls++; return { status: 0 }; }
-    });
-    assert.equal(dryRes.ok, true);
-    assert.equal(dryRes.dryRun, true);
-    assert.equal(dryRes.launched, false);
-    assert.equal(dryCalls, 0);
-
-    const calls = [];
-    const res = launchMacDirect({
-      platform: 'darwin', home, dataDir, sourceApp: app, env: {},
-      run(cmd, args, opts) { calls.push({ cmd, args, opts }); return { status: 0 }; }
-    });
-    assert.equal(res.ok, true);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].cmd, '/usr/bin/open');
-
-    assert.throws(() => buildMacDirectLaunchPlan({ platform: 'linux', home, dataDir, sourceApp: app }), /requires macOS/);
-    assert.throws(() => buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, resolveApp: () => '' }), /not found/);
-    assert.throws(
-      () => buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, resolveApp: () => join(home, 'Applications', 'Antigravity (Powertools).app') }),
-      /not found/
-    );
-    assert.throws(
-      () => launchMacDirect({ platform: 'darwin', home, dataDir, sourceApp: app, env: {}, run: () => ({ status: 1, stderr: 'LSOpenURLsWithRole failed' }) }),
-      /LSOpenURLsWithRole failed/
-    );
-
-    const parsedCli = parseMacLaunchCliArgs(['--dry-run', '--json', '--data-dir', '/tmp/d', '-psn_0_999', '--', '--verbose', '/tmp/proj']);
-    assert.deepEqual(parsedCli, {
-      dryRun: true,
-      json: true,
-      newInstance: false,
-      help: false,
-      dataDir: '/tmp/d',
-      extraArgs: ['--verbose', '/tmp/proj']
-    });
-    assert.throws(() => parseMacLaunchCliArgs(['--unknown-flag']), /Unknown option/);
-
-    const cliHelp = spawnSync(process.execPath, [join('scripts', 'launch-macos.mjs'), '--help'], { encoding: 'utf8' });
-    assert.equal(cliHelp.status, 0, cliHelp.stderr);
-    assert.match(cliHelp.stdout, /Usage: node launch-macos\.mjs/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('macOS direct launcher skips the Electron Helper and repairs an existing wrapper (Issue #126)', async () => {
-  const { createMacDirectLauncher } = await import('../lib/launcher.mjs');
-  const home = mkdtempSync(join(tmpdir(), 'agy-mac-launcher-helper-'));
-  try {
-    const dataDir = join(home, 'data');
-    const sourceApp = join(home, 'Applications', "Antigravity's Build.app");
-    const helper = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
-    mkdirSync(sourceApp, { recursive: true });
-    const options = { home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: helper, macSourceApp: sourceApp };
-    const created = createMacDirectLauncher({ ...options, nodePath: helper });
-    const launcher = join(created.appPath, 'Contents', 'MacOS', 'launcher');
-    const fixed = readFileSync(launcher, 'utf8');
-    assert.match(fixed, /^RECORDED_NODE=''$/m);
-
-    const escapedHelper = helper.replaceAll("'", "'\\''");
-    const legacy = fixed.replace("RECORDED_NODE=''", `RECORDED_NODE='${escapedHelper}'`);
-    writeFileSync(launcher, legacy);
-    const repaired = configureLaunchers(options);
-    assert.deepEqual(repaired.updated, [created.appPath]);
-    assert.equal(repaired.preservedMacDirectLauncher, true);
-    assert.equal(readFileSync(launcher, 'utf8'), fixed);
-    assert.deepEqual(configureLaunchers(options).updated, []);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('macOS opt-in direct launcher .app API creates, inspects, reveals, preserves/refreshes icon on upgrade, and cleans up on remove/uninstall (Issues #87 & #101)', async () => {
-  const {
-    MAC_DIRECT_LAUNCHER_BUNDLE_ID,
-    macDirectLauncherPath,
-    inspectMacDirectLauncher,
-    createMacDirectLauncher,
-    removeMacDirectLauncher,
-    revealMacDirectLauncher
-  } = await import('../lib/launcher.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-mac-optin-app-'));
-  try {
-    const home = join(root, 'home');
-    const dataDir = join(root, 'data');
-    const pluginDir = join(home, '.gemini', 'config', 'plugins', 'agy-powertools');
-    mkdirSync(dataDir, { recursive: true });
-    mkdirSync(join(pluginDir, 'scripts'), { recursive: true });
-
-    // Non-darwin checks
-    const winInspect = inspectMacDirectLauncher({ home, dataDir, platform: 'win32' });
-    assert.equal(winInspect.supported, false);
-    assert.equal(winInspect.exists, false);
-    assert.throws(() => createMacDirectLauncher({ home, dataDir, platform: 'win32' }), /only supported on macOS/);
-    assert.throws(() => removeMacDirectLauncher({ home, dataDir, platform: 'win32' }), /only supported on macOS/);
-    assert.equal(revealMacDirectLauncher({ home, platform: 'win32' }).reason, 'not-darwin');
-
-    // Missing Antigravity.app fails clearly
-    assert.throws(
-      () => createMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' }),
-      /not found/
-    );
-
-    // Seed fake Antigravity.app with Info.plist and .icns icon
-    const sourceApp = join(home, 'Applications', 'Antigravity.app');
-    const sourceRes = join(sourceApp, 'Contents', 'Resources');
-    mkdirSync(sourceRes, { recursive: true });
-    writeFileSync(join(sourceApp, 'Contents', 'Info.plist'), '<plist><dict><key>CFBundleIconFile</key><string>Antigravity</string></dict></plist>', 'utf8');
-    const sourceIcon = join(sourceRes, 'Antigravity.icns');
-    writeFileSync(sourceIcon, Buffer.from('ICNS_V1_DATA'));
-
-    // Seed pre-existing fields in launcher-state.json to verify preservation
-    const stateFile = join(dataDir, 'launcher-state.json');
-    writeFileSync(stateFile, JSON.stringify({ shortcuts: ['keep-me'], desktopEntries: [], customFlag: 42 }), 'utf8');
-
-    const expectedAppPath = macDirectLauncherPath({ home });
-    assert.equal(expectedAppPath, join(home, 'Applications', 'Antigravity (Powertools).app'));
-
-    const before = inspectMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' });
-    assert.equal(before.supported, true);
-    assert.equal(before.exists, false);
-    assert.equal(before.optIn, false);
-    assert.equal(before.sourceApp, sourceApp);
-    assert.equal(before.iconUpToDate, false);
-    assert.equal(before.cliCommand, 'node "$HOME/.gemini/config/plugins/agy-powertools/scripts/launch-macos.mjs"');
-
-    // Create opt-in launcher .app
-    const createCmds = [];
-    const created = createMacDirectLauncher({
-      home,
-      dataDir,
-      pluginDir,
-      nodePath: '/opt/custom/bin/node',
-      platform: 'darwin',
-      sandbox: true,
-      env: {},
-      execPath: '',
-      runCommand: (cmd, args) => { createCmds.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.equal(created.ok, true);
-    assert.equal(created.exists, true);
-    assert.equal(created.optIn, true);
-    assert.equal(created.appPath, expectedAppPath);
-    assert.equal(created.iconConfigured, true);
-    assert.equal(created.iconUpToDate, true);
-
-    // Verify Info.plist, LSUIElement, marker, icon.icns, and shell launcher script
-    const plist = readFileSync(join(expectedAppPath, 'Contents', 'Info.plist'), 'utf8');
-    assert.ok(plist.includes('<key>CFBundleExecutable</key>\n  <string>launcher</string>'));
-    assert.ok(plist.includes(`<string>${MAC_DIRECT_LAUNCHER_BUNDLE_ID}</string>`));
-    assert.ok(plist.includes('<key>CFBundleName</key>\n  <string>Antigravity (Powertools)</string>'));
-    assert.ok(plist.includes('<key>CFBundleDisplayName</key>\n  <string>Antigravity (Powertools)</string>'));
-    assert.ok(plist.includes('<key>CFBundlePackageType</key>\n  <string>APPL</string>'));
-    assert.ok(plist.includes('<key>CFBundleIconFile</key>\n  <string>icon</string>'));
-    assert.ok(plist.includes('<key>LSUIElement</key>\n  <true/>'));
-
-    const marker = readFileSync(join(expectedAppPath, 'Contents', 'Resources', '.agy-powertools-launcher'), 'utf8').trim();
-    assert.equal(marker, MAC_DIRECT_LAUNCHER_BUNDLE_ID);
-    assert.deepEqual(readFileSync(join(expectedAppPath, 'Contents', 'Resources', 'icon.icns')), Buffer.from('ICNS_V1_DATA'));
-
-    const launcherScript = readFileSync(join(expectedAppPath, 'Contents', 'MacOS', 'launcher'), 'utf8');
-    assert.ok(launcherScript.startsWith('#!/bin/sh\n'));
-    assert.equal(launcherScript.includes('\r\n'), false);
-    assert.ok(launcherScript.includes("RECORDED_NODE='/opt/custom/bin/node'"));
-    const idxRecorded = launcherScript.indexOf('"$RECORDED_NODE"');
-    const idxAgyNode = launcherScript.indexOf('"$HOME/Library/Application Support/Antigravity/bin/agy-node"');
-    const idxBrew = launcherScript.indexOf('"/opt/homebrew/bin/node"');
-    const idxUsrLocal = launcherScript.indexOf('"/usr/local/bin/node"');
-    const idxCmdV = launcherScript.indexOf('command -v node');
-    assert.ok(idxRecorded > 0 && idxRecorded < idxAgyNode && idxAgyNode < idxBrew && idxBrew < idxUsrLocal && idxUsrLocal < idxCmdV);
-    assert.ok(launcherScript.includes('exec "$NODE_BIN" "$LAUNCH_SCRIPT" "$@"'));
-    assert.ok(launcherScript.includes('exec /usr/bin/open -a "$SOURCE_APP"'));
-    if (process.platform !== 'win32') {
-      const shCheck = spawnSync('sh', ['-n', join(expectedAppPath, 'Contents', 'MacOS', 'launcher')], { encoding: 'utf8' });
-      assert.equal(shCheck.status, 0, shCheck.stderr);
-    }
-
-    // Verify lsregister -f and mdimport were invoked
-    assert.equal(createCmds.some(c => c.cmd.endsWith('lsregister') && c.args[0] === '-f' && c.args[1] === expectedAppPath), true);
-    assert.equal(createCmds.some(c => c.cmd === '/usr/bin/mdimport' && c.args[0] === expectedAppPath), true);
-
-    // Verify launcher-state.json preserved unrelated fields and recorded opt-in + icon signature
-    const stateAfterCreate = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(stateAfterCreate.macDirectLauncherOptIn, true);
-    assert.equal(stateAfterCreate.macDirectLauncherAppPath, expectedAppPath);
-    assert.ok(stateAfterCreate.macDirectLauncherIconSig);
-    assert.deepEqual(stateAfterCreate.shortcuts, ['keep-me']);
-    assert.equal(stateAfterCreate.customFlag, 42);
-
-    const inspected = inspectMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' });
-    assert.equal(inspected.exists, true);
-    assert.equal(inspected.optIn, true);
-    assert.equal(inspected.iconUpToDate, true);
-
-    // Reveal calls /usr/bin/open -R
-    const revealCmds = [];
-    const revealed = revealMacDirectLauncher({
-      home,
-      platform: 'darwin',
-      runCommand: (cmd, args) => { revealCmds.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.equal(revealed.ok, true);
-    assert.equal(revealed.revealed, true);
-    assert.deepEqual(revealCmds, [{ cmd: '/usr/bin/open', args: ['-R', expectedAppPath] }]);
-
-    // configureLaunchers preserves opted-in .app without refreshing when icon unchanged
-    const cfgCmds1 = [];
-    const cfg1 = configureLaunchers({
-      home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '',
-      runCommand: (cmd, args) => { cfgCmds1.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.deepEqual(cfg1.removedLegacyMacApps, []);
-    assert.equal(cfg1.preservedMacDirectLauncher, true);
-    assert.equal(cfg1.iconRefreshed, false);
-    assert.equal(existsSync(expectedAppPath), true);
-    assert.equal(cfgCmds1.length, 0);
-
-    // Updating Antigravity.app icon causes inspect -> iconUpToDate: false and configureLaunchers -> silent icon refresh + lsregister -f
-    writeFileSync(sourceIcon, Buffer.from('ICNS_V2_UPDATED_LONGER_PAYLOAD'));
-    const future = new Date(Date.now() + 5000);
-    utimesSync(sourceIcon, future, future);
-    assert.equal(inspectMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' }).iconUpToDate, false);
-
-    const cfgCmds2 = [];
-    const cfg2 = configureLaunchers({
-      home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '',
-      runCommand: (cmd, args) => { cfgCmds2.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.equal(cfg2.preservedMacDirectLauncher, true);
-    assert.equal(cfg2.iconRefreshed, true);
-    assert.deepEqual(readFileSync(join(expectedAppPath, 'Contents', 'Resources', 'icon.icns')), Buffer.from('ICNS_V2_UPDATED_LONGER_PAYLOAD'));
-    assert.equal(cfgCmds2.some(c => c.cmd.endsWith('lsregister') && c.args[0] === '-f' && c.args[1] === expectedAppPath), true);
-    assert.equal(inspectMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' }).iconUpToDate, true);
-
-    // removeMacDirectLauncher runs lsregister -u, deletes .app, clears opt-in while preserving other state
-    const removeCmds = [];
-    const removed = removeMacDirectLauncher({
-      home, dataDir, platform: 'darwin', sandbox: true,
-      runCommand: (cmd, args) => { removeCmds.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.equal(removed.ok, true);
-    assert.equal(removed.removed, true);
-    assert.equal(existsSync(expectedAppPath), false);
-    assert.equal(removeCmds.some(c => c.cmd.endsWith('lsregister') && c.args[0] === '-u' && c.args[1] === expectedAppPath), true);
-    const stateAfterRemove = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(stateAfterRemove.macDirectLauncherOptIn, false);
-    assert.equal(stateAfterRemove.customFlag, 42);
-    assert.equal(revealMacDirectLauncher({ home, platform: 'darwin', runCommand: () => assert.fail('must not call open') }).reason, 'not-found');
-
-    // Fail-safe: removeMacDirectLauncher refuses to delete an unrecognized app bundle lacking our marker/bundleId
-    mkdirSync(join(expectedAppPath, 'Contents'), { recursive: true });
-    writeFileSync(join(expectedAppPath, 'Contents', 'Info.plist'), '<plist><dict><key>CFBundleIdentifier</key><string>com.other.app</string></dict></plist>', 'utf8');
-    assert.throws(
-      () => removeMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true }),
-      /unrecognized app bundle/
-    );
-    assert.equal(existsSync(expectedAppPath), true);
-    rmSync(expectedAppPath, { recursive: true, force: true });
-
-    // Uninstall via restoreLaunchers ALWAYS removes opted-in .app (running lsregister -u first) and clears launcher-state.json
-    createMacDirectLauncher({ home, dataDir, pluginDir, platform: 'darwin', sandbox: true, env: {}, execPath: '', runCommand: () => ({ status: 0 }) });
-    assert.equal(existsSync(expectedAppPath), true);
-    const restoreCmds = [];
-    const restored = restoreLaunchers({
-      home, dataDir, platform: 'darwin', sandbox: true,
-      runCommand: (cmd, args) => { restoreCmds.push({ cmd, args }); return { status: 0 }; }
-    });
-    assert.deepEqual(restored.restored, [expectedAppPath]);
-    assert.equal(existsSync(expectedAppPath), false);
-    assert.equal(existsSync(stateFile), false);
-    assert.equal(restoreCmds.some(c => c.cmd.endsWith('lsregister') && c.args[0] === '-u' && c.args[1] === expectedAppPath), true);
-    const afterUninstall = inspectMacDirectLauncher({ home, dataDir, platform: 'darwin', sandbox: true, env: {}, execPath: '' });
-    assert.equal(afterUninstall.exists, false);
-    assert.equal(afterUninstall.optIn, false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.ok === false, cleans stale job, and clears lastRelaunchAt (PR #102)', async () => {
   const { verifyRelaunchStarted } = await import('../lib/launcher.mjs');
   const root = mkdtempSync(join(tmpdir(), 'agy-verify-failed-ack-'));
@@ -979,54 +538,8 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
   }
 });
 
-test('Issue #157 & PR #158: resolveMacSourceApp and resolveAntigravityExecutable skip real on-disk Electron Helper and Frameworks bundles', () => {
-  const home = mkdtempSync(join(tmpdir(), 'agy-mac-helper-disk-'));
-  try {
-    const sourceApp = join(home, 'Applications', 'Antigravity.app');
-    const helperApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Helper.app');
-    const helperBin = join(helperApp, 'Contents', 'MacOS', 'Antigravity Helper');
-    const rendererApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Helper (Renderer).app');
-    const rendererBin = join(rendererApp, 'Contents', 'MacOS', 'Antigravity Helper (Renderer)');
-    const nestedApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Plugin.app');
-    const nestedBin = join(nestedApp, 'Contents', 'MacOS', 'Antigravity Plugin');
-
-    mkdirSync(join(helperApp, 'Contents', 'MacOS'), { recursive: true });
-    mkdirSync(join(rendererApp, 'Contents', 'MacOS'), { recursive: true });
-    mkdirSync(join(nestedApp, 'Contents', 'MacOS'), { recursive: true });
-    writeFileSync(helperBin, '');
-    writeFileSync(rendererBin, '');
-    writeFileSync(nestedBin, '');
-
-    assert.equal(existsSync(helperApp), true);
-    assert.equal(existsSync(rendererApp), true);
-    assert.equal(existsSync(nestedApp), true);
-
-    for (const bin of [helperBin, rendererBin, nestedBin]) {
-      assert.equal(
-        resolveMacSourceApp({ home, sandbox: true, env: {}, execPath: bin }),
-        sourceApp
-      );
-      assert.equal(
-        resolveMacSourceApp({ home, sandbox: true, env: { ANTIGRAVITY_AGENTAPI_EXE: bin }, execPath: '' }),
-        sourceApp
-      );
-      assert.equal(
-        resolveAntigravityExecutable({ platform: 'darwin', home, env: {}, execPath: bin }),
-        sourceApp
-      );
-      assert.equal(
-        resolveAntigravityExecutable({ platform: 'darwin', home, env: { ANTIGRAVITY_AGENTAPI_EXE: bin }, execPath: '' }),
-        sourceApp
-      );
-    }
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('Issues #444 & #453: inspector sidecar timestamps status logs and skips launcher healing when enabled is false', () => {
+test('Issues #444 & #453: inspector sidecar timestamps status logs and skips auto-relaunch when enabled is false', () => {
   const mainSrc = readFileSync(join(process.cwd(), 'sidecars', 'inspector', 'main.mjs'), 'utf8');
   assert.match(mainSrc, /onStatus:\s*message\s*=>\s*console\.log\(`\[\$\{new Date\(\)\.toISOString\(\)\}\] \$\{message\}`\)/);
-  assert.match(mainSrc, /const run = \(\) => \{\s*if \(settings\.get\(\)\.enabled === false\) return;/);
-  assert.match(mainSrc, /onMissingDebugPort\(\) \{\s*if \(remoteSsh \|\| everConnectedDebugPort\) return;\s*const current = settings\.get\(\);\s*if \(current\.enabled === false\) return;\s*missingPortPolls\+\+;\s*scheduleHealLaunchers\(\);/);
+    assert.match(mainSrc, /onMissingDebugPort\(\) \{\s*if \(everConnectedDebugPort\) return;\s*const current = settings\.get\(\);\s*if \(current\.enabled === false\) return;\s*missingPortPolls\+\+;/);
 });
