@@ -161,7 +161,10 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     loadProxyStatus: () => Promise.resolve(null),
     isRemoteSsh: () => false,
     consumeRequestedTab: () => '',
-    consumeRequestedExternalSubagent: () => ''
+    consumeRequestedExternalSubagent: () => '',
+    currentConversationId: () => hooks.conversationId ?? 'c1',
+    adapter: hooks.adapter ?? {},
+    openManagementTab: tabName => { hooks.onOpenManagement?.(tabName); }
   });
 
   function renderChild(node) {
@@ -348,7 +351,7 @@ test('Issue #275 Item 1a: Project & Model cross-filtering, dismissible active fi
   ui.dispose();
 });
 
-test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and Overview filter state persistence across tab switches in Page & QuickPopover', () => {
+test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and Overview filter state persistence across tab switches in Page', () => {
   const now = Date.now();
   const accountsData = {
     activeId: 'a1',
@@ -442,30 +445,102 @@ test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and
   assert.ok(ui.find(tree, 'agy-errors-table'));
   assert.ok(ui.collectText(ui.find(tree, 'agy-errors-table')).includes('503 overloaded'));
 
-  // Test QuickPopover preserves Overview filter state across tab switches and supports drill-down
-  const qUi = createOverviewHarness(accountsData, { language: 'en' }, { dashboard: dash });
-  let qTree = qUi.renderQuickPopover();
-  // Open QuickPopover first
-  qUi.find(qTree, 'agy-titlebar-quick-trigger').props.onClick();
-  qTree = qUi.renderQuickPopover();
-  qUi.find(qTree, 'agy-range-today').props.onClick();
-  qTree = qUi.renderQuickPopover();
-  qUi.find(qTree, 'agy-model-row-gemini-4-neon').props.onClick();
-  qTree = qUi.renderQuickPopover();
-  assert.ok(qUi.find(qTree, 'agy-overview-chip-model'));
-  qUi.find(qTree, 'agy-quick-tab-settings').props.onClick();
-  qUi.unmountPrefix('quick>Overview:');
-  qTree = qUi.renderQuickPopover();
-  qUi.find(qTree, 'agy-quick-tab-overview').props.onClick();
-  qTree = qUi.renderQuickPopover();
-  assert.ok(qUi.find(qTree, 'agy-overview-chip-model'), 'QuickPopover preserves modelFilter across tab switches');
-  qUi.find(qTree, 'agy-overview-drill-requests').props.onClick();
-  qTree = qUi.renderQuickPopover();
-  assert.ok(qUi.find(qTree, 'agy-requests-table'));
-  assert.ok(qUi.find(qTree, 'agy-events-chip-model'));
-
   ui.dispose();
-  qUi.dispose();
+});
+
+test('QuickPopover renders the compact context and quota card', () => {
+  const now = Date.now();
+  const state = {
+    conversationId: 'c1',
+    modelName: 'Gemini 4 Neon (High)',
+    contextWindow: { usedTokens: 191000, maxTokens: 1000000, usedPercent: 19.1 },
+    telemetry: { latestTps: 5.9 }
+  };
+  const account = {
+    groups: [
+      { displayName: 'Claude/GPT', buckets: [
+        { bucketId: 'five-hour', window: '5h', remainingFraction: 0.01, resetTimeMs: now + (296 * 60 + 30) * 1000 },
+        { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.654, resetTimeMs: now + (4 * 1440 + 23 * 60) * 60000 }
+      ] },
+      { displayName: 'Gemini', buckets: [
+        { bucketId: 'five-hour', window: '5h', remainingFraction: 0.5, resetTimeMs: now + 3 * 3600_000 },
+        { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.2, resetTimeMs: now + ((1440 + 120) * 60 + 30) * 1000 }
+      ] }
+    ]
+  };
+  const adapter = {
+    subagents: () => [
+      { id: 's1', status: 'done' },
+      { id: 's2', status: 'running' },
+      { id: 's3', status: 'stopping' }
+    ]
+  };
+  let opened = null;
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, account, adapter, conversationId: 'c1', onOpenManagement: tabName => { opened = tabName; } });
+  let tree = ui.renderQuickPopover();
+  ui.find(tree, 'agy-titlebar-quick-trigger').props.onClick();
+  tree = ui.renderQuickPopover();
+
+  const card = ui.find(tree, 'agy-quick-card');
+  assert.ok(card, 'card root is rendered');
+  assert.equal(card.props['data-agy-powertools-root'], 'quick-popover');
+
+  // Header: model name, speed, subagent progress
+  assert.ok(ui.collectText(tree).includes('Gemini 4 Neon (High)'));
+  assert.equal(ui.collectText(ui.find(tree, 'agy-quick-speed')).trim(), '5.9 tok/s');
+  assert.equal(ui.collectText(ui.find(tree, 'agy-quick-sub')).trim(), 'Sub: 1/3');
+
+  // Three meters, tightest bucket per window
+  const contextText = ui.collectText(ui.find(tree, 'agy-quick-meter-context'));
+  assert.ok(contextText.includes('上下文'));
+  assert.ok(contextText.includes('19.1%'));
+  assert.ok(contextText.includes('191K / 1M'));
+  assert.equal(ui.find(tree, 'agy-quick-meter-context').props['data-tone'], undefined);
+
+  const fiveText = ui.collectText(ui.find(tree, 'agy-quick-meter-5h'));
+  assert.ok(fiveText.includes('5 小时'));
+  assert.ok(fiveText.includes('99%'));
+  assert.ok(fiveText.includes('4h 57m'));
+  assert.equal(ui.find(tree, 'agy-quick-meter-5h').props['data-tone'], undefined);
+
+  const weeklyMeter = ui.find(tree, 'agy-quick-meter-weekly');
+  const weeklyText = ui.collectText(weeklyMeter);
+  assert.ok(weeklyText.includes('周额度'));
+  assert.ok(weeklyText.includes('80%'));
+  assert.ok(weeklyText.includes('1d 2h'));
+  assert.equal(weeklyMeter.props['data-tone'], 'warning', 'weekly quota at 80% used is warned');
+
+  // Footer link opens the full page
+  const footLink = ui.find(tree, 'agy-quick-foot-link');
+  assert.equal(footLink.props.href, '/agy-tools');
+  assert.equal(ui.collectText(footLink), '用量与设置');
+  footLink.props.onClick({ preventDefault() {} });
+  assert.equal(opened, 'overview');
+  ui.dispose();
+});
+
+test('QuickPopover falls back to dashes and a skeleton track without quota or context data', () => {
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, {
+    state: { conversationId: 'c1', modelName: 'Claude Opus 5.5 (High)', contextWindow: { usedTokens: 0, maxTokens: null, usedPercent: null }, telemetry: {} },
+    account: null,
+    adapter: {}
+  });
+  let tree = ui.renderQuickPopover();
+  ui.find(tree, 'agy-titlebar-quick-trigger').props.onClick();
+  tree = ui.renderQuickPopover();
+  for (const id of ['agy-quick-meter-context', 'agy-quick-meter-5h', 'agy-quick-meter-weekly']) {
+    const meter = ui.find(tree, id);
+    assert.ok(meter, `${id} exists`);
+    assert.ok(ui.collectText(meter).includes('—'), `${id} shows a dash`);
+    const fill = ui.findAll(meter, node => node.props?.className === 'agy-quick-meter-fill')[0];
+    assert.equal(fill.props['data-empty'], 'true');
+    assert.equal(fill.props.style.width, '10%');
+  }
+  assert.equal(ui.find(tree, 'agy-quick-meter-weekly').props['data-tone'], undefined);
+  assert.equal(ui.find(tree, 'agy-quick-speed'), null);
+  assert.equal(ui.find(tree, 'agy-quick-sub'), null);
+  assert.ok(ui.collectText(tree).includes('Claude Opus 5.5 (High)'));
+  ui.dispose();
 });
 
 test('Issue #275 Item 2: Model statistics TTFT P50/P90 sub-second tooltip and Token breakdown tooltip (with optional Thinking tokens)', () => {

@@ -1534,7 +1534,7 @@ test('management Page scrolls within its tab viewport, keeps its header fixed, a
   const settingsPage = renderTab('settings');
   assert.equal(settingsPage.props['data-sticky-filter'], undefined);
 
-  // QuickPopover uses .pt-qp / .pt-qp-scroll rather than .pt-page, keeping sticky filter bars scoped to .pt-page only
+  // QuickPopover renders a compact card (.agy-quick-card) rather than a .pt-page surface
   stateIdx = 50;
   refIdx = 50;
   let qpTree = panels.QuickPopover();
@@ -1543,10 +1543,9 @@ test('management Page scrolls within its tab viewport, keeps its header fixed, a
   refIdx = 50;
   qpTree = panels.QuickPopover();
   const qpCard = qpTree.children[0].children[1].children[0];
-  assert.equal(qpCard.props.className, 'pt-qp');
+  assert.equal(qpCard.props.className, 'agy-quick-card');
+  assert.equal(qpCard.props['data-testid'], 'agy-quick-card');
   assert.equal(qpCard.props['data-sticky-filter'], undefined);
-  assert.equal(qpCard.children[1].props['data-testid'], 'agy-quick-body');
-  assert.equal(qpCard.children[1].props.className, 'pt-qp-scroll');
   assert.equal(findByTestId(qpTree, 'agy-management-page'), null);
 
   for (const cleanup of cleanups) cleanup();
@@ -2761,7 +2760,8 @@ test('QuickPopover tracks available width and preserves its content and width du
 
   const css = styles[0].textContent;
   assert.doesNotMatch(css, /\.pt-qp-pop\{[^}]*64vw/);
-  assert.match(css, /\.pt-qp-pop\{[^}]*width:min\(940px,var\(--pt-qp-max-w,calc\(100vw - 24px\)\)\)!important;max-width:calc\(100vw - 24px\)!important;/);
+  assert.match(css, /\.pt-qp-pop\{[^}]*width:min\(288px,var\(--pt-qp-max-w,calc\(100vw - 24px\)\)\)!important;max-width:calc\(100vw - 24px\)!important;/);
+  assert.match(css, /\.agy-quick-card\{[^}]*font-variant-numeric:tabular-nums/);
 
   const render = () => {
     stateIdx = 0;
@@ -2829,7 +2829,7 @@ test('QuickPopover tracks available width and preserves its content and width du
   pass = renderAndRunEffects();
   assert.equal(pass.tree.children[0].props.open, false);
   assert.equal(popupWidth(), '968px');
-  assert.equal(popupOf(pass.tree).children[0].props.className, 'pt-qp');
+  assert.equal(popupOf(pass.tree).children[0].props.className, 'agy-quick-card');
   assert.equal(winListeners.get('resize')?.size || 0, 0);
   assert.equal(resizeObservers.every(ro => ro.disconnected), true);
 
@@ -3812,13 +3812,11 @@ test('Requests table formats timestamps as 19-char YYYY-MM-DD HH:mm:ss across lo
   panels.dispose();
 });
 
-test('QuickPopover and Page Settings panels prevent flex-shrink clipping on direct children', () => {
+test('Page Settings panels prevent flex-shrink clipping on direct children', () => {
   const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
-  // Unconditional .pt-settings-panel>* flex:none ensures TP cards inside QuickPopover (.pt-qp) never shrink-clip bottom rows
+  // Unconditional .pt-settings-panel>* flex:none ensures TP cards never shrink-clip bottom rows
   assert.match(panelsSrc, /(?:^|\n)\s*\.pt-settings-panel>\*\{box-sizing:border-box;flex:none;width:100%\}/);
   assert.match(panelsSrc, /\.pt-page \.pt-settings-panel>\*\{max-width:var\(--pt-page-width\);margin-inline:auto\}/);
-  // Non-settings QuickPopover scroll children also never flex-shrink, while .pt-settings stays flex:1;min-height:0
-  assert.match(panelsSrc, /\.pt-qp-scroll>\*:not\(\.pt-settings\)\{flex:none\}/);
   assert.match(panelsSrc, /\.pt-settings,\.pt-settings-panel\{flex:1;min-width:0;min-height:0\}/);
 });
 
