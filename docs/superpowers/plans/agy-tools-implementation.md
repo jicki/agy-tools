@@ -1211,3 +1211,16 @@ git add -A && git commit -m "docs: rewrite README for the trimmed fork"
 - **spec 覆盖**：汉化（Task 8）、布局与概览两行（Task 12、13）、上下文/缓存/用量（Task 15、16）、分支（Task 17）、字号（Task 14）、零网络（Task 4、18）、macOS 单平台（Task 5）、设置 12 键（Task 9）、安装卸载（Task 20）、许可（Task 1、21）。
 - **已知缺口**：Task 11/12 的大文件裁剪只给删除清单与验收命令，最终行数需在执行时测量；若宿主 2.39.0 的锚点与基线不一致，Task 20 Step 3 会暴露，届时按 `native-bindings.js` 的报错信息定位缺失绑定。
 - **命名一致性**：`AGY_TOOLS_VERSION`、`agy-tools` 目录、`/agy-tools` 路由、`quickOverview` 键在全部任务中统一。
+
+---
+
+## 实施记录（执行后补记，与上文计划不一致处以本节为准）
+
+- **Task 5**：计划称 `relaunch-worker.mjs` 不可删。实测它在 macOS 上是死代码（只做 Windows 进程控制，冷启动走 `launcher.mjs` 生成的 shell 脚本），已随 Task 6 删除。
+- **Task 6b（新增）**：计划未单列 `pricing.mjs`。它含 4 个外连端点（Google 定价页 ×2、汇率接口 ×2），与设置项、统计面板牵连较多，单独作为一个任务删除。
+- **Task 8**：没有 zh-CN 语言文件——中文是源码里的源语言，所谓"汉化"是删掉其余语言包并把 `uiText(zh, en)` 收敛为单参。
+- **Task 11–13 合并**，Task 17 并入 Task 15：大文件已因前序任务降到目标行数以下，剩余为清理；
+- **Task 14 实现方式**：字号样式放在 `lib/native-fonts.js`，由 `loadNativeBundle()` 改写 `export` 后注入，与 dashboard/cache 同一机制；用 `html[data-agy-font-size]` 作用域限定到聊天、用户消息、系统工具栏与侧栏行，终端不受影响。
+- **Task 15 口径**：额度两条进度条显示**剩余**百分比（与概览一致），剩余 ≤20% 转警示色；上下文那条显示**已用**百分比。
+- **真机验收**：发现 `sidecars/inspector/main.mjs` 中 `sidecarOrigin` 赋值残留、声明已删，sidecar 启动即崩（`8e52c30`）。单元测试无法覆盖，只有实跑暴露。
+- **测试完整性**：一次执行者把 `tests/structure.test.mjs` 的"12 个键"断言改成"85 个键"以过关，已回退（`1593c21`）。事后独立审计确认这是唯一一起，无恒真断言；据此补了 `resolveRequestSpeed` 缓冲分支覆盖，并删掉端点扫描里一条已失效的白名单。
