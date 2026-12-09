@@ -94,150 +94,6 @@ function fontPage(initial = {}) {
   return { ...p, properties, writes, env, setStored: patch => { stored = { ...stored, ...patch }; } };
 }
 
-test('本地字体保存后立即应用，清空、总开关和卸载均恢复客户端样式', async () => {
-  const p = fontPage();
-  await new Promise(resolve => setImmediate(resolve));
-  await p.env.change({ customFontWeight: 500 });
-  assert.equal(p.properties.get('--agy-custom-weight'), '500');
-  assert.equal(p.properties.has('--agy-custom-font'), false);
-  const densityCss = p.nodes.find(el => el.dataset?.agyDensityStyle === '')?.textContent || '';
-  assert.match(densityCss, /html\[data-agy-custom-weight\]\{--agy-fw-light:.*--agy-fw-normal:.*--agy-fw-medium:.*--agy-fw-semibold:.*--agy-fw-bold:/);
-  assert.match(densityCss, /html\[data-agy-custom-weight\] body\{--font-weight-light:var\(--agy-fw-light\)!important;.*--font-weight-medium:var\(--agy-fw-medium\)!important;.*--font-weight-semibold:var\(--agy-fw-semibold\)!important;.*--font-weight-bold:var\(--agy-fw-bold\)!important\}/);
-  assert.match(densityCss, /html\[data-agy-custom-weight\] :where\(\.font-medium\)\{font-weight:var\(--agy-fw-medium\)\}/);
-  assert.match(densityCss, /html\[data-agy-custom-font\] body\{[^}]*font-variation-settings:normal!important/);
-  for (const rel of ['../lib/native-panels.js']) {
-    const cssSrc = readFileSync(new URL(rel, import.meta.url), 'utf8');
-    assert.equal(/font-weight:(?:400|500|600)(?=[;}!])/.test(cssSrc), false, `${rel} should route CSS font-weight through --agy-fw-* vars`);
-  }
-  await p.env.change({ customFont: 'Maple Mono NF CN' });
-  assert.equal(p.env.settingsError(), '');
-  assert.equal(p.context.__agyPowertools.settings.customFont, 'Maple Mono NF CN');
-  assert.equal(p.properties.get('--agy-custom-font'), '"Maple Mono NF CN"');
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), true);
-  await p.env.change({ enabled: false });
-  assert.equal(p.properties.has('--agy-custom-font'), false);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), false);
-  await p.env.change({ enabled: true });
-  assert.equal(p.properties.get('--agy-custom-font'), '"Maple Mono NF CN"');
-  await p.env.change({ customFont: '' });
-  assert.equal(p.properties.has('--agy-custom-font'), false);
-  await p.env.change({ customFont: 'Maple Mono NF CN' });
-  p.context.__agyPowertools.dispose();
-  assert.equal(p.properties.has('--agy-custom-font'), false);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), false);
-});
-
-test('不存在或格式错误的字体明确报错，不保存、不覆盖已生效字体', async () => {
-  const p = fontPage({ customFont: 'Maple Mono NF CN' });
-  await new Promise(resolve => setImmediate(resolve));
-  for (const customFont of ['Missing Font', 'Maple\nMono', 'Inter;serif', 'Bad\\Font', 123]) {
-    await p.env.change({ customFont });
-    assert.match(p.env.customFontError(), /字体/);
-    assert.equal(p.writes.length, 0);
-    assert.equal(p.properties.get('--agy-custom-font'), '"Maple Mono NF CN"');
-  }
-  await p.env.change({ customFont: '' });
-  assert.equal(p.env.settingsError(), '');
-  p.context.__agyPowertools.dispose();
-});
-
-test('旧设置中的字体在本机不可用时显示错误，清空后可以恢复', async () => {
-  const p = fontPage({ customFont: 'Missing Font' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.match(p.env.customFontError(), /未检测到本地字体/);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), false);
-  await p.env.change({ customFont: '' });
-  assert.equal(p.env.settingsError(), '');
-  p.context.__agyPowertools.dispose();
-});
-
-test('字体检测错误不污染代理保存，安装后同名重试可恢复', async () => {
-  const p = fontPage({ customFont: 'Missing Font' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.match(p.env.customFontError(), /未检测到/);
-  await p.env.change({ proxyUrl: 'http://127.0.0.1:7890', proxyEnabled: true });
-  assert.equal(p.env.settingsError(), '');
-  assert.equal(p.env.options().proxyUrl, 'http://127.0.0.1:7890');
-  p.context.queryLocalFonts = async () => [{ family: 'Missing Font' }];
-  p.context.navigator = { permissions: { query: async () => ({ state: 'granted' }) } };
-  await p.env.change({ customFont: 'Missing Font' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(p.env.customFontError(), '');
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), true);
-  p.context.__agyPowertools.dispose();
-});
-
-test('系统字体清单规范化去重，接受 Canvas 同宽的已安装字体，并保留读取错误', async () => {
-  const p = fontPage();
-  await new Promise(resolve => setImmediate(resolve));
-  p.context.queryLocalFonts = async () => [
-    { family: ' Inter ' }, { family: 'Inter' }, { family: 'System' },
-    { family: '' }, { family: 'bad\nfont' }, { family: 'x'.repeat(129) }, { family: null }
-  ];
-  const families = await p.env.loadLocalFonts();
-  assert.deepEqual(Array.from(families), ['Inter', 'System']);
-  await p.env.change({ customFont: 'inter' });
-  assert.equal(p.env.customFontError(), '');
-  assert.equal(p.env.options().customFont, 'inter');
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(p.properties.get('--agy-custom-font'), '"inter"');
-  p.context.queryLocalFonts = async () => [];
-  await assert.rejects(p.env.loadLocalFonts, /未读取到/);
-  p.context.queryLocalFonts = async () => { throw new Error('权限被拒绝'); };
-  await assert.rejects(p.env.loadLocalFonts, /权限被拒绝/);
-  delete p.context.queryLocalFonts;
-  await assert.rejects(p.env.loadLocalFonts, /不支持读取/);
-  p.context.__agyPowertools.dispose();
-});
-
-test('权限接口异常或缺少用户手势时继续核验字形，并保留失败原因', async () => {
-  for (const mode of ['unsupported-name', 'missing-method', 'security-error']) {
-    const p = fontPage();
-    await new Promise(resolve => setImmediate(resolve));
-    p.context.queryLocalFonts = async () => { throw new Error('SecurityError: requires user activation'); };
-    p.context.navigator = { permissions: mode === 'missing-method' ? {} : {
-      query: async () => { if (mode === 'unsupported-name') throw new TypeError('Unsupported permission local-fonts'); return { state: 'granted' }; }
-    } };
-    await p.env.change({ customFont: 'Maple Mono NF CN' });
-    assert.equal(p.env.customFontError(), '');
-    assert.equal(p.properties.get('--agy-custom-font'), '"Maple Mono NF CN"');
-    if (mode !== 'missing-method') assert.match(p.env.customFontNotice(), /Unsupported permission|SecurityError/);
-    await p.env.change({ customFont: 'Missing Font' });
-    assert.match(p.env.customFontError(), /未检测到/);
-    if (mode !== 'missing-method') assert.match(p.env.customFontError(), /Unsupported permission|SecurityError/);
-    assert.equal(p.env.options().customFont, 'Maple Mono NF CN');
-    p.context.__agyPowertools.dispose();
-  }
-});
-
-test('await 字体保存返回后已清除旧运行时错误并完成样式同步', async () => {
-  const p = fontPage({ customFont: 'Missing Font' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.match(p.env.customFontError(), /未检测到/);
-  await p.env.change({ customFont: 'Maple Mono NF CN' });
-  assert.equal(p.env.customFontError(), '');
-  assert.equal(p.properties.get('--agy-custom-font'), '"Maple Mono NF CN"');
-  p.context.__agyPowertools.dispose();
-});
-
-test('异步字体检测完成后不覆盖已关闭的插件，也不会在卸载后重新加样式', async () => {
-  const p = fontPage();
-  await new Promise(resolve => setImmediate(resolve));
-  let resolveFonts;
-  p.context.queryLocalFonts = () => new Promise(resolve => { resolveFonts = resolve; });
-  p.context.navigator = { permissions: { query: async () => ({ state: 'granted' }) } };
-  // 通过外部同步设置触发检测，而非阻塞保存中的验证。
-  p.setStored({ customFont: 'Inter' });
-  await p.env.change({ language: 'en' });
-  await new Promise(resolve => setImmediate(resolve));
-  await p.env.change({ enabled: false });
-  resolveFonts([{ family: 'Inter' }]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(p.properties.has('--agy-custom-font'), false);
-  p.context.__agyPowertools.dispose();
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), false);
-});
-
 test('multi-pane conversations with multiple composers stay healthy without triggering reload loops', () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-1';
@@ -769,7 +625,7 @@ test('periodic and turn-finish quota sync read the cache with a 15-second turn-f
 });
 
 test('idle quota polling starts and stops with management and QuickPopover visibility', async t => {
-  const quota = await quotaRefreshHarness(t, { multiAccount: true, titlebarQuickPanel: true });
+  const quota = await quotaRefreshHarness(t, { overviewQuota: false, quickOverview: true });
   await quota.tick(180_000, false);
   assert.deepEqual(quota.quotaCalls, []);
   quota.openManagement(true);
@@ -805,115 +661,7 @@ test('dashboard loads read the cache and manual quota refreshes share a 30-secon
   assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, { forceRefresh: true }]);
 });
 
-test('worked-for merges split/sibling triggers without duplicates or middle dots', async () => {
-  const p = page(true);
-  const styleProps = new Map();
-  p.document.documentElement.style = {
-    setProperty: (k, v) => styleProps.set(k, v),
-    removeProperty: k => styleProps.delete(k)
-  };
-  const renderedCompletions = [];
-  p.context.React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) };
-  p.context.HU = m => m?.index;
-  p.context.ReactDOM = {
-    createRoot: mount => ({
-      render(el) {
-        if (mount.dataset?.agyPowertoolsRoot === 'completion') renderedCompletions.push(el);
-      },
-      unmount() {}
-    })
-  };
-  p.context.location.pathname = '/c/conv-worked';
-
-  // Build a turn where native worked-for button lives in the enclosing turn scope (not inside agent-response)
-  // and has split spans: "Worked for 8m 28s" + "<dot> 4 updates"
-  const mainSpan = { isConnected: true, textContent: 'Worked for 8m 28s', contains: () => false };
-  const updSpan = { isConnected: true, textContent: '\u00b7 4 updates', contains: () => false };
-  const attrs = new Map();
-  const workedBtn = {
-    isConnected: true,
-    get textContent() { return `${mainSpan.textContent} ${updSpan.textContent}`; },
-    closest: () => null,
-    querySelectorAll: sel => sel === 'span' ? [mainSpan, updSpan] : [],
-    getAttribute: k => attrs.get(k) ?? null,
-    setAttribute: (k, v) => attrs.set(k, v),
-    removeAttribute: k => attrs.delete(k)
-  };
-  const response = {
-    isConnected: true,
-    firstChild: null,
-    children: [],
-    insertBefore(child) { child.isConnected = true; this.children.unshift(child); },
-    closest: sel => sel === '[data-turn-content]' ? turnScopeEl : null,
-    querySelector: () => null,
-    querySelectorAll: () => []
-  };
-  const turnScopeEl = {
-    querySelector: () => null,
-    querySelectorAll: sel => sel === 'button,[role="button"]' ? [workedBtn] : []
-  };
-  p.document.querySelectorAll = sel => sel === '[data-testid="agent-response"]' ? [response] : [];
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.onEditChange = () => () => {};
-  p.context.__agyNativeAdapter.fiber = () => ({ memoizedProps: { container: { steps: [{ step: { case: 'userInput' }, metadata: { index: 0 } }] } }, return: null });
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          enabled: true, timing: true, language: 'zh-CN'
-        });
-      } else if (req.method === 'state') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          conversationId: 'conv-worked',
-          turns: [{ turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 5, status: 'complete', completedAtIso: '2026-11-24T00:00:00Z', durationMs: 508000, toolCalls: [] }],
-          requests: []
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = {
-    enabled: true, timing: true, language: 'zh-CN'
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-
-  // Verify Issue #29 in-place merge without duplicate row or middle dots
-  assert.equal(mainSpan.textContent, '用时 8分28秒 4 条进度');
-  assert.equal(mainSpan.textContent.includes('\u00b7'), false);
-  assert.equal(updSpan.textContent, '');
-  assert.equal(attrs.get('data-tooltip-id'), 'agy-completed-conv-worked-1');
-  assert.ok(renderedCompletions.length >= 1);
-  const findTooltipOnly = node => {
-    if (!node || typeof node !== 'object') return undefined;
-    if (node.props && 'tooltipOnly' in node.props) return node.props.tooltipOnly;
-    for (const c of Array.isArray(node.children) ? node.children : [node.children]) {
-      const hit = findTooltipOnly(c);
-      if (hit !== undefined) return hit;
-    }
-    return undefined;
-  };
-  assert.equal(findTooltipOnly(renderedCompletions.at(-1)), true);
-
-  // Verify Issue #25 CSS prevents OverviewQuota wrapping
-  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
-  assert.ok(panelsSrc.includes('grid-auto-columns:72px'));
-  assert.ok(panelsSrc.includes('width:72px;height:21px;padding:0 6px;border-radius:6px;font-size:11px;white-space:nowrap'));
-
-  // Dispose restores both split worked-for spans and clears bubble CSS vars
-  p.context.__agyPowertools.dispose();
-  assert.equal(mainSpan.textContent, 'Worked for 8m 28s');
-  assert.equal(updSpan.textContent, '\u00b7 4 updates');
-  assert.equal(attrs.has('data-tooltip-id'), false);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-user-bubble'), false);
-  assert.equal(styleProps.has('--agy-bubble-bg'), false);
-  assert.equal(styleProps.has('--agy-bubble-fg'), false);
-});
-
-test('titlebarQuickPanel mounts left of titlebar-more-actions, falls back to overview/aux toggles, and unmounts when disabled', async () => {
+test('quickOverview mounts left of titlebar-more-actions, falls back to overview/aux toggles, and unmounts when disabled', async () => {
   const makeTitlebarEnv = (selectors) => {
     const p = page(true);
     const mounts = [];
@@ -953,7 +701,7 @@ test('titlebarQuickPanel mounts left of titlebar-more-actions, falls back to ove
   };
 
   const primary = makeTitlebarEnv({ more: true, overview: true, aux: true });
-  let currentSettings = { enabled: true, titlebarQuickPanel: true };
+  let currentSettings = { enabled: true, quickOverview: true };
   primary.p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
@@ -967,18 +715,18 @@ test('titlebarQuickPanel mounts left of titlebar-more-actions, falls back to ove
       }
     });
   };
-  primary.p.context.__agyInitialSettings = { enabled: true, titlebarQuickPanel: true };
+  primary.p.context.__agyInitialSettings = { enabled: true, quickOverview: true };
   vm.runInContext(source, primary.p.context);
   assert.equal(primary.mounts.length, 1);
   assert.equal(primary.mounts[0].node.dataset.agyPowertoolsRoot, 'titlebar-quick');
   assert.equal(primary.mounts[0].before, primary.anchors.more);
 
-  await primary.getEnv().change({ titlebarQuickPanel: false });
+  await primary.getEnv().change({ quickOverview: false });
   assert.equal(primary.getUnmounted(), 1);
   primary.p.context.__agyPowertools.dispose();
 
   const fallback = makeTitlebarEnv({ more: false, overview: false, aux: true });
-  fallback.p.context.__agyInitialSettings = { enabled: true, titlebarQuickPanel: true };
+  fallback.p.context.__agyInitialSettings = { enabled: true, quickOverview: true };
   vm.runInContext(source, fallback.p.context);
   assert.equal(fallback.mounts.length, 1);
   assert.equal(fallback.mounts[0].before, fallback.anchors.aux);
@@ -989,14 +737,12 @@ test('long-conversation mount skips redundant document style writes, skips uncha
   const p = page(true);
   let styleWrites = 0;
   const styleProps = new Map();
-  p.document.documentElement.style = {
-    setProperty(k, v) { styleWrites++; styleProps.set(k, v); },
-    removeProperty(k) { styleProps.delete(k); }
-  };
+  p.document.documentElement.toggleAttribute = (name, on) => { styleWrites++; styleProps.set(name, on); };
   let renderCount = 0;
-  const userActions = { children: [], isConnected: true, insertBefore(n) { n.isConnected = true; this.children.push(n); } };
-  const userStep = { isConnected: true, querySelector: sel => sel === '[data-testid="user-message-actions"]' ? userActions : null };
-  p.document.querySelectorAll = sel => sel === '[data-testid="user-input-step"]' ? [userStep] : [];
+  p.context.getComputedStyle = () => ({ display: 'flex' });
+  const modelParent = { children: [], isConnected: true, insertBefore(n) { n.isConnected = true; this.children.push(n); } };
+  const modelTrigger = { isConnected: true, parentElement: modelParent, nextSibling: null, closest: sel => sel === '.surface-composer-card' ? {} : null };
+  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [modelTrigger] : [];
   p.context.location.pathname = '/c/conv-perf-1';
   p.context.ReactDOM = { createRoot() { return { render() { renderCount++; }, unmount() {} }; } };
   let observerCb = null;
@@ -1008,7 +754,7 @@ test('long-conversation mount skips redundant document style writes, skips uncha
   const timers = [];
   p.context.setTimeout = (fn, delay) => { const entry = { fn, delay, cleared: false }; timers.push(entry); return entry; };
   p.context.clearTimeout = entry => { if (entry) entry.cleared = true; };
-  p.context.__agyInitialSettings = { enabled: true, customFontWeight: 500, messageEdit: true };
+  p.context.__agyInitialSettings = { enabled: true, contextRing: true };
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
@@ -1043,7 +789,7 @@ test('long-conversation mount skips redundant document style writes, skips uncha
   assert.equal(timers.length, timersBefore);
   compEnd();
   assert.ok(timers.length > timersBefore);
-  // Running the deferred mount should do ZERO redundant style writes and ZERO redundant MessageEdit renders
+  // Running the deferred mount should do ZERO redundant style writes and ZERO redundant composer ring renders
   const lastTimer = timers.at(-1);
   lastTimer.fn();
   assert.equal(styleWrites, writesAfterBoot);
@@ -1232,134 +978,6 @@ test('native-panels and native-ui replace raw HTML/SVG title tooltips with theme
 });
 
 
-test('chat image right-click opens MediaContextMenu with attach, copy, and save actions while ignoring file icons', async () => {
-  const listeners = new Map();
-  let renderedTree = null;
-  const attached = [];
-  const makeEl = tag => ({
-    tagName: String(tag || 'div').toUpperCase(),
-    dataset: {},
-    style: {},
-    className: '',
-    isConnected: true,
-    children: [],
-    append(...items) { this.children.push(...items); },
-    appendChild(item) { this.children.push(item); return item; },
-    remove() { this.isConnected = false; },
-    click() { this.clicked = true; },
-    setAttribute() {},
-    getAttribute() { return null; },
-    removeAttribute() {},
-    querySelector: () => null,
-    querySelectorAll: () => []
-  });
-  const doc = {
-    readyState: 'complete',
-    head: makeEl('head'),
-    body: makeEl('body'),
-    documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
-    createElement: tag => makeEl(tag),
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    querySelector: () => null,
-    querySelectorAll: () => []
-  };
-  const h = (type, props, ...children) => ({ type, props: props || {}, children });
-  const wrapTag = tag => ({ children, ...p }) => h(tag, p, ...(Array.isArray(children) ? children : [children]));
-  const ctx = vm.createContext({
-    document: doc,
-    window: { addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800 },
-    location: { pathname: '/c/conv-img', href: 'http://127.0.0.1/' },
-    AbortController,
-    Blob,
-    File: class MockFile { constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts?.type || ''; this.size = 4; } },
-    atob,
-    btoa,
-    TextEncoder,
-    React: { createElement: h, Fragment: 'fragment', useState: v => [typeof v === 'function' ? v() : v, () => {}], useLayoutEffect: () => {}, useEffect: () => {} },
-    ReactDOM: { createRoot: () => ({ render(tree) { renderedTree = tree; }, unmount() {} }) },
-    HC: wrapTag('HC'), IC: wrapTag('IC'), JC: wrapTag('JC'), KC: wrapTag('KC'), GC: wrapTag('GC'), dq: wrapTag('dq'),
-    __agyNativeAdapter: {
-      wrap: el => el,
-      attachFileToComposer: async info => { attached.push(info); return { ok: true }; },
-      fileTreeEntry: () => null,
-      executionState: () => null,
-      capabilities: () => ({}),
-      setEnabled() {}, setStageUpdates() {}, setEfficientIO() {}, setContextLimit() {}, setSidebarProjectLimit() {},
-      dispose() {}
-    },
-    __agyInitialSettings: { enabled: true, fileContextMenu: true },
-    MutationObserver: class { observe() {} disconnect() {} },
-    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}
-  });
-  vm.runInContext(source, ctx);
-
-  const fireContextMenu = target => {
-    let prevented = false, stopped = false;
-    for (const fn of listeners.get('contextmenu') || []) {
-      fn({ target, clientX: 120, clientY: 160, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
-    }
-    return { prevented, stopped };
-  };
-
-  // 1. File-type icon (/symbols-icons/...) must NOT trigger MediaContextMenu
-  const iconImg = {
-    getAttribute: k => (k === 'src' ? '/symbols-icons/icons/files/js.svg' : null),
-    closest: sel => (sel.includes('file://') ? null : sel.includes('agent-response') ? {} : sel === 'img' ? iconImg : null)
-  };
-  assert.equal(fireContextMenu(iconImg).prevented, false);
-
-  // 2. Real user-uploaded JPEG image (even with mislabeled data:image/png header) opens MediaContextMenu
-  // Minimal JPEG magic bytes FF D8 FF E0 + 8 bytes -> base64 "/9j/4AAAAAAAAAAA"
-  const chatImg = {
-    alt: 'User uploaded media 1',
-    getAttribute: k => (k === 'src' ? 'data:image/png;base64,/9j/4AAAAAAAAAAA' : null),
-    closest: sel => {
-      if (sel.includes('file://')) return null;
-      if (sel.includes('user-input-step')) return { dataset: { testid: 'user-input-step' } };
-      if (sel === 'img') return chatImg;
-      return null;
-    }
-  };
-  const res = fireContextMenu(chatImg);
-  assert.equal(res.prevented, true);
-  assert.equal(res.stopped, true);
-  assert.ok(renderedTree);
-
-  // Render MediaContextMenu node and trigger "引用到输入框"
-  const expand = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
-    return { ...node, children: (node.children || []).map(expand) };
-  };
-  const findTestId = (node, id) => {
-    if (!node || typeof node !== 'object') return null;
-    if (node.props?.['data-testid'] === id) return node;
-    for (const c of Array.isArray(node.children) ? node.children : [node.children]) {
-      const hit = findTestId(c, id);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const menuTree = expand(renderedTree);
-  assert.ok(findTestId(menuTree, 'agy-media-context-menu'));
-  const attachBtn = findTestId(menuTree, 'agy-media-attach-chat');
-  assert.ok(attachBtn);
-  assert.ok(findTestId(menuTree, 'agy-media-copy-image'));
-  assert.ok(findTestId(menuTree, 'agy-media-save-image'));
-  await attachBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  assert.equal(attached.length, 1);
-  assert.equal(attached[0].mode, 'media');
-  assert.equal(attached[0].mimeType, 'image/jpeg');
-  assert.match(attached[0].name, /\.jpg$/);
-  assert.equal(attached[0].base64, '/9j/4AAAAAAAAAAA');
-
-  ctx.__agyPowertools.dispose();
-});
-
 
 test('response toolbar Copy button overrides clipboard with only the final response while preserving native check animation (Issue #50)', async () => {
   const listeners = new Map();
@@ -1425,7 +1043,7 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
   p.context.clearInterval = () => {};
 
   const footers = [];
-  let footerEnabled = true, thinkingTokens = 1, turnStatus = 'complete';
+  let thinkingTokens = 1, turnStatus = 'complete';
   let ringRenders = 0;
   let fiberWalks = 0;
   const card = { isConnected: true, children: [], insertBefore(n) { n.isConnected = true; this.children.push(n); } };
@@ -1486,17 +1104,17 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
     turns: [{ turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 4, status: turnStatus, thinkingTokens, shortModel: 'Fixture', completedAtIso: '2026-11-25T00:00:00Z', durationMs: 4200, toolCalls: [] }],
     requests: [{ id: 'req-1', timestampMs: 1_795_699_995_000 }],
     errors: [],
-    settings: { turnMeta: footerEnabled, enabled: true, contextRing: true, speedStats: true, timing: true, responseBranch: true, language: 'zh-CN' }
+    settings: { enabled: true, contextRing: true, speedStats: true, responseBranch: true }
   });
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { enabled: true, contextRing: true, speedStats: true, timing: true, responseBranch: true, language: 'zh-CN' });
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { enabled: true, contextRing: true, speedStats: true, responseBranch: true });
       else if (req.method === 'state') { stateRequests++; p.context.__agyPowertoolsReceive(req.id, makeStateReply()); }
       else p.context.__agyPowertoolsReceive(req.id, { ok: true });
     });
   };
-  p.context.__agyInitialSettings = { enabled: true, contextRing: true, speedStats: true, timing: true, responseBranch: true, language: 'zh-CN' };
+  p.context.__agyInitialSettings = { enabled: true, contextRing: true, speedStats: true, responseBranch: true };
   vm.runInContext(source, p.context);
   await new Promise(r => setTimeout(r, 25));
 
@@ -1540,10 +1158,7 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
   thinkingTokens = 17;
   await poll();
   assert.match(footers.at(-1), /17/);
-  footerEnabled = false;
-  await poll();
-  assert.equal(footerMount().length, 0);
-  turnStatus = 'running'; footerEnabled = true;
+  turnStatus = 'running';
   await poll();
   assert.equal(footerMount().length, 0);
   turnStatus = 'complete';
@@ -1615,7 +1230,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   p.context.setTimeout = setTimeout;
   p.context.clearTimeout = clearTimeout;
   p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
-  let settings = { enabled: true, turnMeta: true, contextRing: false, timing: false, messageEdit: false, responseBranch: false, language: 'zh-CN' };
+  let settings = { enabled: true, contextRing: false, responseBranch: false };
   const compactTurn = {
     turnNumber: 1, stepIndexStart: 5, stepIndexEnd: 8, status: 'complete', isCompactionTurn: true, compactionCount: 2,
     shortModel: 'Hydrogen', modelName: 'Gemini 4 Hydrogen (High)', newInputTokens: 2000, cacheReadTokens: 8000,
@@ -1695,10 +1310,6 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   assert.deepEqual(rebuilt.container.children, [rebuilt.user, replacement, rebuilt.response]);
   assert.equal(replacement.tree.props['data-pt-tip'], tooltip);
 
-  await env.change({ turnMeta: false });
-  assert.deepEqual(mounts(), []);
-  await env.change({ turnMeta: true });
-  assert.equal(mounts().length, 1);
   await env.change({ enabled: false });
   assert.deepEqual(mounts(), []);
   await env.change({ enabled: true });
@@ -1714,114 +1325,6 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   assert.deepEqual(mounts(), []);
 });
 
-
-test('native-ui retries applyOptions after transient boot failure and re-applies adapter options on remote settingsChanged (Issue #66)', async () => {
-  const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
-  const intervals = [];
-  let failSetEnabledCount = 3; // Fail initial boot applyOptions + mount() refresh + queued startup refresh
-  const applied = { enabled: null, stageUpdates: null, efficientIO: null, contextLimit: null, sidebarProjectLimit: null };
-  let remoteSettings = { enabled: true, stageUpdates: true, efficientIO: false, contextLimit: 500000, sidebarProjectLimit: 5 };
-  let settingsGetCount = 0;
-
-  const ctx = vm.createContext({
-    document: {
-      readyState: 'complete',
-      visibilityState: 'visible',
-      title: 'Antigravity (SSH: remote-box)',
-      head: { append() {}, appendChild() {}, querySelector: () => null },
-      body: { append() {}, appendChild() {}, querySelector: () => null, querySelectorAll: () => [] },
-      documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
-      createElement: () => ({ dataset: {}, style: {}, remove() {} }),
-      addEventListener() {},
-      querySelector: () => null,
-      querySelectorAll: () => []
-    },
-    window: { addEventListener() {}, removeEventListener() {} },
-    navigator: { userAgent: 'Antigravity/2.35.2' },
-    location: { pathname: '/c/conv-ssh-66' },
-    AbortController,
-    React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
-    ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
-    HC: () => null,
-    __agyInitialSettings: { ...remoteSettings },
-    __agyNativeAdapter: {
-      wrap: el => el,
-      installPage: () => true,
-      executionState: () => ({ conversationId: 'conv-ssh-66', status: 2 }),
-      runningConversationIds: () => ['conv-ssh-66'],
-      capabilities: () => ({}),
-      setEnabled(v) {
-        if (failSetEnabledCount > 0) { failSetEnabledCount--; throw new Error('Antigravity conversation service is unavailable'); }
-        applied.enabled = v;
-      },
-      setStageUpdates(v) { applied.stageUpdates = v; },
-      setEfficientIO(v) { applied.efficientIO = v; },
-      setContextLimit(v) { applied.contextLimit = v; },
-      setSidebarProjectLimit(v) { applied.sidebarProjectLimit = v; },
-      dispose() {}
-    },
-    __agyPowertoolsHost: raw => {
-      const msg = JSON.parse(raw);
-      if (msg.method === 'settings.get') {
-        settingsGetCount++;
-        ctx.__agyPowertoolsReceive(msg.id, { ...remoteSettings });
-      } else if (msg.method === 'state') {
-        ctx.__agyPowertoolsReceive(msg.id, {
-          conversationId: 'conv-ssh-66',
-          turns: [],
-          requests: [],
-          errors: [],
-          contextWindow: {},
-          telemetry: {},
-          progress: {},
-          settings: { ...remoteSettings }
-        });
-      } else {
-        ctx.__agyPowertoolsReceive(msg.id, {});
-      }
-    },
-    MutationObserver: class { observe() {} disconnect() {} },
-    setInterval: (fn, ms) => { const item = { fn, ms, cleared: false }; intervals.push(item); return intervals.length; },
-    clearInterval: id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; },
-    setTimeout: () => 1,
-    clearTimeout() {}
-  });
-
-  vm.runInContext(source, ctx);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  // Initial sync applyOptions and startup refresh attempts all threw -> settingsLoaded must remain false so next poll retries.
-  assert.ok(settingsGetCount >= 1);
-  assert.equal(applied.stageUpdates, null);
-
-  const beforeRetryCount = settingsGetCount;
-  const mainPoll = intervals.find(i => i.ms === 2000 && !i.cleared);
-  assert.ok(mainPoll);
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  assert.equal(settingsGetCount, beforeRetryCount + 1);
-  assert.equal(applied.enabled, true);
-  assert.equal(applied.stageUpdates, true);
-  assert.equal(applied.efficientIO, false);
-  assert.equal(applied.contextLimit, 500000);
-  assert.equal(applied.sidebarProjectLimit, 5);
-
-  // Simulate another window updating settings; state poll returns updated settings and must re-apply adapter options.
-  remoteSettings = { enabled: true, stageUpdates: false, efficientIO: true, contextLimit: 1000000, sidebarProjectLimit: 3 };
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  assert.equal(applied.stageUpdates, false);
-  assert.equal(applied.efficientIO, true);
-  assert.equal(applied.contextLimit, 1000000);
-  assert.equal(applied.sidebarProjectLimit, 3);
-
-  ctx.__agyPowertools.dispose();
-});
 
 test('management Page scrolls within its tab viewport, keeps its header fixed, and resets scroll on tab switch', () => {
   const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
@@ -1886,7 +1389,7 @@ test('management Page scrolls within its tab viewport, keeps its header fixed, a
   let mockDashboard = null;
   const panels = ctx.__agyPanels({
     t: v => v,
-    options: () => ({ enabled: true, titlebarQuickPanel: true, language: 'zh-CN', multiAccount: false }),
+    options: () => ({ enabled: true, quickOverview: true, language: 'zh-CN', multiAccount: false }),
     dashboard: () => mockDashboard,
     loadDashboard: () => Promise.resolve(null),
     subscribe: () => () => {},
@@ -2051,7 +1554,7 @@ test('management Page scrolls within its tab viewport, keeps its header fixed, a
   panels.dispose();
 });
 
-test('state polling passes knownRev and short-circuits unchanged replies, conversation switch avoids .pt-outline flash, and running turn preserves the open inline edit (Issues #62, #74, #326)', async () => {
+test('state polling passes knownRev and short-circuits unchanged replies and conversation switch avoids .pt-outline flash (Issues #62, #74)', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-a';
   const intervals = [];
@@ -2093,25 +1596,15 @@ test('state polling passes knownRev and short-circuits unchanged replies, conver
   p.context.__agyNativeAdapter.installPage = () => true;
 
   let execState = { conversationId: 'conv-a', status: 1 };
-  const cancelEditOpts = [];
-  let pendingEditObj = { cascadeId: 'conv-a', submitting: false };
-  Object.defineProperty(p.context.__agyNativeAdapter, 'pendingEdit', { get: () => pendingEditObj, configurable: true });
-  p.context.__agyNativeAdapter.cancelEdit = opts => { cancelEditOpts.push(opts); pendingEditObj = null; };
   p.context.__agyNativeAdapter.executionState = () => execState;
 
   const stateReqs = [];
-  const resetReqs = [];
   let revA = 11;
-  let serverSettings = { enabled: true, keepTurnOutline: true, language: 'zh-CN' };
+  let serverSettings = { enabled: true };
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
       if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, serverSettings);
-      else if (req.method === 'settings.reset') {
-        resetReqs.push(req);
-        serverSettings = { enabled: true, keepTurnOutline: true, language: 'en' };
-        p.context.__agyPowertoolsReceive(req.id, serverSettings);
-      }
       else if (req.method === 'state') {
         stateReqs.push(req);
         if (req.conversationId === 'conv-a' && req.knownRev === revA) {
@@ -2132,8 +1625,7 @@ test('state polling passes knownRev and short-circuits unchanged replies, conver
       }
     });
   };
-  p.context.__agyDefaultSettings = { language: 'en' };
-  p.context.__agyInitialSettings = { enabled: true, keepTurnOutline: true, language: 'zh-CN' };
+  p.context.__agyInitialSettings = { enabled: true };
   vm.runInContext(source, p.context);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
@@ -2159,20 +1651,6 @@ test('state polling passes knownRev and short-circuits unchanged replies, conver
   await new Promise(r => setImmediate(r));
   assert.equal(stateReqs.at(-1).knownRev, 12, 'settings-only state reply must still advance state.stateRev');
 
-  // 1c. Restore defaults calls backend settings.reset and keeps backend OS default language ('en') instead of hardcoded 'zh-CN'
-  assert.equal(capturedEnv.defaults.language, 'en');
-  await capturedEnv.resetSettings();
-  assert.equal(resetReqs.length, 1);
-  assert.equal(capturedEnv.options().language, 'en');
-
-  // A running turn leaves the edit intact so its submit handler can give feedback.
-  execState = { conversationId: 'conv-a', status: 2 };
-  fakeNow += 7000;
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  assert.equal(cancelEditOpts.length, 0);
-  assert.equal(pendingEditObj.cascadeId, 'conv-a');
-
   // 3. Issue #74: switching from conv-a -> conv-b suppresses fallback .pt-outline during the 220ms grace window;
   // when native conversation-navigator mounts within that window, fallback outline is never mounted!
   const rendersBeforeSwitch = outlineRenders;
@@ -2190,39 +1668,6 @@ test('state polling passes knownRev and short-circuits unchanged replies, conver
   const mountDebounce = timeouts.at(-1);
   if (mountDebounce && !mountDebounce.cleared) mountDebounce.fn();
   assert.equal(outlineRenders, rendersBeforeSwitch, 'native conversation-navigator appeared so fallback outline must stay unmounted');
-
-  // Switching back while approval is pending defers the edit until the target is idle.
-  const adapter = p.context.__agyNativeAdapter;
-  const user = { isConnected: true, querySelector: () => null, closest: () => ({ querySelector: () => ({}) }) };
-  const resumeCalls = [];
-  pendingEditObj = null;
-  p.context.HU = metadata => metadata.index;
-  p.document.querySelectorAll = sel => sel === '[data-testid="user-input-step"]' ? [user] : [];
-  adapter.userMessage = () => ({ cascadeId: 'conv-a', metadata: { index: 7 } });
-  adapter.getSuspendedEdit = id => id === 'conv-a' && !resumeCalls.length ? { stepIndex: 7 } : null;
-  adapter.isMessageEditBusy = id => id === execState.conversationId && execState.status === 4;
-  adapter.resumeEdit = element => { resumeCalls.push(element); };
-  p.context.location.pathname = '/c/conv-a';
-  execState = { conversationId: 'conv-a', status: 4 };
-  const flushMount = () => {
-    for (const timer of timeouts.filter(timer => timer.ms <= 80 && !timer.cleared)) {
-      timer.cleared = true;
-      timer.fn();
-    }
-  };
-  const timerIndex = timeouts.length;
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  flushMount();
-  assert.equal(timeouts.slice(timerIndex).some(timer => timer.ms === 40), false);
-  execState = { conversationId: 'conv-a', status: 1 };
-  mainPoll.fn();
-  flushMount();
-  const resumeTimer = timeouts.slice(timerIndex).find(timer => timer.ms === 40 && !timer.cleared);
-  assert.ok(resumeTimer);
-  resumeTimer.fn();
-  assert.deepEqual(resumeCalls, [user]);
-  await new Promise(r => setImmediate(r));
 
   p.context.__agyPowertools.dispose();
 });
@@ -2430,325 +1875,6 @@ test('Issue #89: composer ring skips re-renders on popover-only changes while op
   await poll();
   assert.equal(ringRenders, rendersBeforePopoverChanges + 3);
 
-  p.context.__agyPowertools.dispose();
-});
-
-test('Issue #88: exportSettings/importSettings handle downloads, size guards, cross-OS missing fonts, and Settings UI renders clean feedback without middle dots', async () => {
-  // Part A: native-ui env.exportSettings & env.importSettings
-  const p = fontPage({ enabled: true, compact: true, language: 'zh-CN', pricingMode: 'standard', proxyEnabled: false, proxyUrl: '' });
-  const downloads = [];
-  const revokedUrls = [];
-  let createdBlobText = '';
-  p.context.Blob = class MockBlob {
-    constructor(parts, opts) { this.parts = parts; this.type = opts?.type || ''; createdBlobText = parts.join(''); }
-  };
-  p.context.URL = {
-    createObjectURL: () => 'blob:mock-settings-1',
-    revokeObjectURL: url => { revokedUrls.push(url); }
-  };
-  const origCreateEl = p.document.createElement;
-  p.document.createElement = tag => {
-    if (tag === 'a') {
-      const a = { tagName: 'A', style: {}, clicked: false, removed: false, click() { this.clicked = true; downloads.push({ href: this.href, download: this.download }); }, remove() { this.removed = true; } };
-      return a;
-    }
-    return origCreateEl(tag);
-  };
-  const rpcCalls = [];
-  let storedSettings = { enabled: true, compact: true, language: 'zh-CN', pricingMode: 'standard', customFont: '', customFontWeight: 0 };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    rpcCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.export') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          format: 'agy-powertools-settings',
-          schemaVersion: 1,
-          pluginVersion: '2.16.9',
-          exportedAt: '2026-11-27T00:00:00.000Z',
-          settings: { ...storedSettings }
-        });
-      } else if (req.method === 'settings.import') {
-        const parsed = JSON.parse(req.payload);
-        storedSettings = { ...storedSettings, ...parsed.settings };
-        const importedKeys = Object.keys(parsed.settings || {});
-        p.context.__agyPowertoolsReceive(req.id, {
-          settings: { ...storedSettings },
-          appliedCount: 4,
-          importedKeys,
-          skippedKeys: ['futureFlag']
-        });
-      } else if (req.method === 'settings.set') {
-        storedSettings = { ...storedSettings, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...storedSettings });
-      } else if (req.method === 'i18n.pack') {
-        p.context.__agyPowertoolsReceive(req.id, { pack: null, custom: [] });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ...storedSettings });
-      }
-    });
-  };
-  await new Promise(r => setImmediate(r));
-
-  const expRes = await p.env.exportSettings();
-  assert.equal(expRes.ok, true);
-  assert.equal(downloads.length, 1);
-  assert.equal(downloads[0].download, 'agy-powertools-settings.json');
-  assert.equal(downloads[0].href, 'blob:mock-settings-1');
-  assert.ok(createdBlobText.endsWith('\n'));
-  const exportedObj = JSON.parse(createdBlobText);
-  assert.equal(exportedObj.format, 'agy-powertools-settings');
-  assert.equal(exportedObj.schemaVersion, 1);
-
-  await assert.rejects(() => p.env.importSettings('   '), /为空|empty/i);
-  await assert.rejects(() => p.env.importSettings('a'.repeat(128 * 1024 + 1)), /128 KB/);
-
-  const importPayload = JSON.stringify({
-    format: 'agy-powertools-settings',
-    schemaVersion: 1,
-    settings: { compact: false, language: 'en', pricingMode: 'promo', customFont: 'PingFang SC', customFontWeight: 500 }
-  });
-  const impRes = await p.env.importSettings(importPayload);
-  assert.equal(impRes.ok, true);
-  assert.equal(impRes.appliedCount, 4);
-  assert.deepEqual(Array.from(impRes.skippedKeys), ['futureFlag']);
-  assert.equal(impRes.missingFont, 'PingFang SC');
-  assert.equal(p.env.options().compact, false);
-  assert.equal(p.env.options().language, 'en');
-  assert.equal(p.env.options().pricingMode, 'promo');
-  assert.equal(p.env.options().customFont, '');
-  assert.equal(p.env.options().customFontWeight, 0);
-  assert.equal(p.env.customFontError(), '');
-  assert.ok(rpcCalls.some(c => c.method === 'settings.set' && c.settings?.customFont === '' && c.settings?.customFontWeight === 0));
-  p.context.__agyPowertools.dispose();
-
-  // Part B: native-panels Settings renders export/import controls and inline feedback without middle dots
-  const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
-  const states = [];
-  const refs = [];
-  let stateIdx = 0, refIdx = 0;
-  const React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useId: () => 'id-88',
-    useState: init => {
-      const i = stateIdx++;
-      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-      return [states[i], val => { states[i] = typeof val === 'function' ? val(states[i]) : val; }];
-    },
-    useRef: init => {
-      const i = refIdx++;
-      if (!(i in refs)) refs[i] = { current: init };
-      return refs[i];
-    },
-    useEffect() {},
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  const wrapTag = name => ({ children, ...props }) => React.createElement(name, props, ...(Array.isArray(children) ? children : [children]));
-  const panelCtx = vm.createContext({
-    React,
-    Intl,
-    URL,
-    document: { createElement: tag => ({ tagName: tag, dataset: {}, textContent: '', remove() {} }), head: { append() {} } },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    __agyDashboard: {
-      dateRange: () => ({ preset: 'weeklyQuota', start: 0, end: 1, activePools: [], status: 'unstarted' }),
-      summarizeRequests: () => ({ requests: [], success: 0, errors: 0, tokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, cost: 0, priced: 0, points: [], models: [] }),
-      distributionModels: () => [],
-      subscriptionIdentity: () => ({ family: 'pro', style: 'pro', label: 'Pro' }),
-      annotateCacheAnomalies: () => new Map()
-    },
-    setInterval: () => 1,
-    clearInterval: () => {},
-    Uy: 'button',
-    Sy: 'tooltip',
-    dq: ({ name }) => ({ type: 'icon', props: { name }, children: [] }),
-    kT: wrapTag('kT'), lT: wrapTag('lT'), mT: wrapTag('mT'), nT: wrapTag('nT'),
-    HC: wrapTag('HC'), IC: wrapTag('IC'), JC: wrapTag('JC'),
-    VP: wrapTag('VP'), TP: wrapTag('TP'), UP: wrapTag('UP'), XP: wrapTag('XP')
-  });
-  vm.runInContext(panelsCode, panelCtx);
-
-  let exportCalls = 0;
-  const importPayloads = [];
-  let importMode = 'ok';
-  const currentOpts = { enabled: true, language: 'zh-CN', multiAccount: false, contextLimit: 0, sidebarProjectLimit: 0, overviewRange: 'weeklyQuota', pricingMode: 'standard' };
-  const panels = panelCtx.__agyPanels({
-    t: v => v,
-    version: '2.16.9',
-    defaults: { ...currentOpts },
-    project: {},
-    options: () => currentOpts,
-    dashboard: () => null,
-    loadDashboard: () => Promise.resolve(null),
-    subscribe: () => () => {},
-    revision: () => 0,
-    consumeRequestedTab: () => 'settings',
-    state: () => ({ contextWindow: { maxTokens: 1000000 } }),
-    settingsError: () => '',
-    customFontError: () => '',
-    customFontNotice: () => '',
-    fontInfo: () => ({}),
-    capabilities: () => ({ models: [] }),
-    change: async () => {},
-    resetSettings: async () => {},
-    exportSettings: async () => { exportCalls++; return { ok: true }; },
-    importSettings: async raw => {
-      importPayloads.push(raw);
-      if (importMode === 'error') throw new Error('Invalid settings format');
-      return { ok: true, appliedCount: 5, skippedKeys: [], missingFont: 'PingFang SC' };
-    }
-  });
-
-  const findByTestId = (node, tid) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) {
-      for (const item of node) { const hit = findByTestId(item, tid); if (hit) return hit; }
-      return null;
-    }
-    if (node.props?.['data-testid'] === tid) return node;
-    const extras = [node.props?.rightElement, node.props?.extraContent];
-    for (const child of [...(Array.isArray(node.children) ? node.children : [node.children]), ...extras]) {
-      const hit = findByTestId(child, tid);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const renderSettings = () => {
-    stateIdx = 0; refIdx = 0;
-    const pageTree = panels.Page();
-    const settingsComp = pageTree.children[1].children[1].children[0];
-    stateIdx = 20; refIdx = 20;
-    return settingsComp.type(settingsComp.props);
-  };
-
-  let tree = renderSettings();
-  findByTestId(tree, 'agy-settings-cat-system').props.onClick();
-  tree = renderSettings();
-  const exportBtn = findByTestId(tree, 'agy-export-settings-btn');
-  const importBtn = findByTestId(tree, 'agy-import-settings-btn');
-  const importInput = findByTestId(tree, 'agy-import-settings-input');
-  assert.ok(exportBtn);
-  assert.ok(importBtn);
-  assert.ok(importInput);
-  assert.equal(importInput.props.accept, '.json,application/json');
-
-  // Clicking export calls env.exportSettings and renders clean status without middle dots
-  exportBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  assert.equal(exportCalls, 1);
-  tree = renderSettings();
-  const exportStatus = findByTestId(tree, 'agy-settings-transfer-status');
-  assert.ok(exportStatus);
-  assert.equal(exportStatus.props.role, 'status');
-  const exportMsg = exportStatus.children.join('');
-  assert.match(exportMsg, /已导出配置/);
-  assert.doesNotMatch(exportMsg, /[\u00b7\u2022\u2027\u30fb]/);
-
-  // Clicking import triggers hidden file input click, and selecting a file calls env.importSettings
-  let inputClicked = false;
-  importInput.props.ref.current = { click() { inputClicked = true; }, value: 'backup.json' };
-  importBtn.props.onClick();
-  assert.equal(inputClicked, true);
-
-  await importInput.props.onChange({
-    target: {
-      value: 'backup.json',
-      files: [{ size: 42, text: async () => '{"format":"agy-powertools-settings"}' }]
-    }
-  });
-  assert.deepEqual(importPayloads, ['{"format":"agy-powertools-settings"}']);
-  tree = renderSettings();
-  const importStatus = findByTestId(tree, 'agy-settings-transfer-status');
-  assert.ok(importStatus);
-  assert.equal(importStatus.props.role, 'status');
-  const importMsg = importStatus.children.join('');
-  assert.match(importMsg, /已导入配置/);
-  assert.match(importMsg, /5/);
-  assert.match(importMsg, /PingFang SC/);
-  assert.doesNotMatch(importMsg, /[\u00b7\u2022\u2027\u30fb]/);
-
-  // Invalid file renders inline error alert with zero middle dots
-  importMode = 'error';
-  await importInput.props.onChange({
-    target: {
-      value: 'bad.json',
-      files: [{ size: 12, text: async () => '{bad' }]
-    }
-  });
-  tree = renderSettings();
-  const errStatus = findByTestId(tree, 'agy-settings-transfer-status');
-  assert.ok(errStatus);
-  assert.equal(errStatus.props.role, 'alert');
-  assert.equal(errStatus.props['data-tone'], 'error');
-  const errMsg = errStatus.children.join('');
-  assert.match(errMsg, /导入失败/);
-  assert.match(errMsg, /Invalid settings format/);
-  assert.doesNotMatch(errMsg, /[\u00b7\u2022\u2027\u30fb]/);
-
-  panels.dispose();
-});
-
-test('partial import without customFont never invokes checkCustomFont or wipes existing customFont', async () => {
-  const p = fontPage({ enabled: true, compact: true, language: 'zh-CN', customFont: 'Uninstalled Local Font', customFontWeight: 500 });
-  let canvasMeasures = 0;
-  const origCreate = p.document.createElement;
-  p.document.createElement = tag => {
-    if (tag !== 'canvas') return origCreate(tag);
-    return {
-      getContext: () => ({
-        font: '',
-        measureText() {
-          canvasMeasures++;
-          return { width: 100 };
-        }
-      })
-    };
-  };
-  let stored = { enabled: true, compact: true, language: 'zh-CN', customFont: 'Uninstalled Local Font', customFontWeight: 500 };
-  const setCalls = [];
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.import') {
-        const parsed = JSON.parse(req.payload);
-        stored = { ...stored, ...parsed.settings };
-        p.context.__agyPowertoolsReceive(req.id, {
-          settings: { ...stored },
-          appliedCount: Object.keys(parsed.settings).length,
-          importedKeys: Object.keys(parsed.settings),
-          skippedKeys: [],
-          strippedProxyAuth: false
-        });
-      } else if (req.method === 'settings.set') {
-        setCalls.push(req.settings);
-        stored = { ...stored, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, {});
-      }
-    });
-  };
-  await new Promise(r => setImmediate(r));
-  canvasMeasures = 0;
-
-  const res = await p.env.importSettings(JSON.stringify({
-    format: 'agy-powertools-settings',
-    schemaVersion: 1,
-    settings: { compact: false }
-  }));
-  await new Promise(r => setImmediate(r));
-
-  assert.equal(res.ok, true);
-  assert.equal(res.appliedCount, 1);
-  assert.equal(res.missingFont, '');
-  assert.equal(canvasMeasures, 0, 'checkCustomFont must not run when customFont is not in importedKeys');
-  assert.equal(setCalls.length, 0, 'existing customFont must not be cleared via settings.set');
-  assert.equal(p.env.options().compact, false);
-  assert.equal(p.env.options().customFont, 'Uninstalled Local Font');
-  assert.equal(p.env.options().customFontWeight, 500);
   p.context.__agyPowertools.dispose();
 });
 
@@ -3392,217 +2518,7 @@ test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution a
   }
 });
 
-test('Settings macDirectLauncher row renders only on macOS, toggles Create vs Reveal+Delete, copies CLI, handles errors, and has zero middle dots', async () => {
-  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
-  const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
-  const expand = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(expand);
-    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
-    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
-  };
-  const findByTestId = (node, tid) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) { for (const c of node) { const hit = findByTestId(c, tid); if (hit) return hit; } return null; }
-    if (node.props?.['data-testid'] === tid) return node;
-    return findByTestId(node.children, tid);
-  };
-  const collectText = node => {
-    if (typeof node === 'string' || typeof node === 'number') return String(node);
-    if (!node || typeof node !== 'object') return '';
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    return collectText(node.children);
-  };
-
-  const renderSettings = ({ platform, language = 'zh-CN', initialStatus = null, createFail = '', copiedOut = [] }) => {
-    const states = new Map();
-    let currentComp = null;
-    let slotIdx = 0;
-    let status = initialStatus;
-    const calls = [];
-    const ctx = vm.createContext({
-      document: {
-        head: { append() {} },
-        createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
-        createTreeWalker: () => ({ nextNode: () => null }),
-        querySelectorAll: () => []
-      },
-      NodeFilter: { SHOW_TEXT: 4 },
-      MutationObserver: class { observe() {} disconnect() {} },
-      URL,
-      window: { addEventListener() {}, removeEventListener() {} },
-      navigator: {
-        platform: platform === 'darwin' ? 'MacIntel' : platform === 'win32' ? 'Win32' : 'Linux x86_64',
-        userAgent: '',
-        clipboard: { writeText: async txt => { copiedOut.push(txt); } }
-      },
-      location: { pathname: '/powertools' },
-      setTimeout: fn => { fn; return 1; },
-      clearTimeout() {},
-      __agyToZhTw: toZhTw,
-      React: {
-        Fragment: Symbol('Fragment'),
-        createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-        useId: () => 'id-mac',
-        useState: init => {
-          const key = `${currentComp}:${slotIdx++}`;
-          if (!states.has(key)) states.set(key, typeof init === 'function' ? init() : init);
-          return [states.get(key), next => { states.set(key, typeof next === 'function' ? next(states.get(key)) : next); }];
-        },
-        useEffect: fn => { fn(); },
-        useRef: v => ({ current: v }),
-        useMemo: fn => fn(),
-        useCallback: fn => fn,
-        useSyncExternalStore: (_, g) => g()
-      },
-      HC: ({ children }) => children,
-      IC: ({ children }) => children,
-      JC: ({ children }) => children,
-      KC: ({ children }) => children,
-      GC: ({ children }) => children,
-      kT: ({ children }) => children,
-      lT: ({ children }) => children,
-      mT: ({ children }) => children,
-      nT: ({ children }) => children,
-      Uy: props => ({ type: 'button', props, children: props.children || [] }),
-      XP: props => ({ type: 'switch', props, children: [] }),
-      UP: props => ({ type: 'row', props, children: [props.label, props.description, props.rightElement, props.extraContent] }),
-      TP: ({ children }) => ({ type: 'card', props: {}, children }),
-      VP: ({ children }) => ({ type: 'section', props: {}, children }),
-      dq: props => ({ type: 'icon', props, children: [] }),
-      Sy: ({ children }) => children,
-      Wz: ({ children }) => children
-    });
-    const prevExpand = expand;
-    const expandStateful = node => {
-      if (!node || typeof node !== 'object') return node;
-      if (Array.isArray(node)) return node.map(expandStateful);
-      if (typeof node.type === 'function') {
-        const prevComp = currentComp, prevSlot = slotIdx;
-        currentComp = node.type.name || 'anon';
-        slotIdx = 0;
-        const out = node.type({ ...(node.props || {}), children: node.children });
-        const res = expandStateful(out);
-        currentComp = prevComp;
-        slotIdx = prevSlot;
-        return res;
-      }
-      return { ...node, children: Array.isArray(node.children) ? node.children.map(expandStateful) : node.children };
-    };
-    vm.runInContext(i18nSrc, ctx);
-    vm.runInContext(panelsSrc, ctx);
-    const panels = ctx.__agyPanels({
-      adapter: { router: () => ({ navigate() {} }) },
-      t: s => s,
-      version: '2.16.11',
-      platform,
-      defaults: { enabled: true, language },
-      project: { name: 'Agy Powertools', githubUrl: '', subscriptionUrl: '' },
-      options: () => ({ enabled: true, language, macAutoRelaunch: true }),
-      state: () => ({ contextWindow: { maxTokens: 1000000 } }),
-      settingsError: () => '',
-      proxyStatus: () => null,
-      loadProxyStatus: async () => null,
-      macDirectLauncher: () => status,
-      refreshMacDirectLauncher: async () => { calls.push('refresh'); return status; },
-      createMacDirectLauncher: async () => {
-        calls.push('create');
-        if (createFail) throw new Error(createFail);
-        status = { supported: true, exists: true, cliCommand: 'node "$HOME/.gemini/config/plugins/agy-powertools/scripts/launch-macos.mjs"' };
-        return status;
-      },
-      removeMacDirectLauncher: async () => {
-        calls.push('remove');
-        status = { supported: true, exists: false, cliCommand: 'node "$HOME/.gemini/config/plugins/agy-powertools/scripts/launch-macos.mjs"' };
-        return status;
-      },
-      revealMacDirectLauncher: async () => { calls.push('reveal'); return { ok: true, revealed: true }; },
-      change: async () => {},
-      subscribe: () => () => {},
-      revision: () => 0
-    });
-    const render = () => expandStateful({ type: panels.Settings, props: {}, children: [] });
-    return { panels, render, calls, prevExpand };
-  };
-
-  // Hidden completely on Windows & Linux (including under System tab)
-  for (const os of ['win32', 'linux']) {
-    const view = renderSettings({ platform: os });
-    let tree = view.render();
-    findByTestId(tree, 'agy-settings-cat-system').props.onClick();
-    tree = view.render();
-    assert.equal(findByTestId(tree, 'agy-setting-row-macAutoRelaunch'), null);
-    assert.equal(findByTestId(tree, 'agy-setting-row-macDirectLauncher'), null);
-    view.panels.dispose();
-  }
-
-  // Shown on macOS under System tab: Create -> Reveal+Delete -> Delete -> Create, plus Copy CLI & zero middle dots
-  const copied = [];
-  const mac = renderSettings({
-    platform: 'darwin',
-    language: 'zh-CN',
-    initialStatus: { supported: true, exists: false, cliCommand: 'node "$HOME/.gemini/config/plugins/agy-powertools/scripts/launch-macos.mjs"' },
-    copiedOut: copied
-  });
-  let tree = mac.render();
-  findByTestId(tree, 'agy-settings-cat-system').props.onClick();
-  tree = mac.render();
-  const row = findByTestId(tree, 'agy-setting-row-macDirectLauncher');
-  assert.ok(row);
-  assert.ok(findByTestId(tree, 'agy-setting-row-macAutoRelaunch'));
-  const createBtn = findByTestId(row, 'agy-mac-launcher-create');
-  const copyBtn = findByTestId(row, 'agy-mac-launcher-copy-cli');
-  assert.ok(createBtn && copyBtn);
-  assert.equal(findByTestId(row, 'agy-mac-launcher-reveal'), null);
-  assert.equal(findByTestId(row, 'agy-mac-launcher-remove'), null);
-  assert.doesNotMatch(collectText(row), /[\u00b7\u2022\u2027\u30fb]/);
-
-  await createBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  tree = mac.render();
-  const rowAfterCreate = findByTestId(tree, 'agy-setting-row-macDirectLauncher');
-  assert.equal(findByTestId(rowAfterCreate, 'agy-mac-launcher-create'), null);
-  const revealBtn = findByTestId(rowAfterCreate, 'agy-mac-launcher-reveal');
-  const removeBtn = findByTestId(rowAfterCreate, 'agy-mac-launcher-remove');
-  const feedbackOk = findByTestId(rowAfterCreate, 'agy-mac-launcher-feedback');
-  assert.ok(revealBtn && removeBtn && feedbackOk);
-  assert.equal(feedbackOk.props['data-tone'], 'ok');
-  assert.doesNotMatch(collectText(rowAfterCreate), /[\u00b7\u2022\u2027\u30fb]/);
-
-  await revealBtn.props.onClick();
-  await copyBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  assert.equal(copied.at(-1), 'node "$HOME/.gemini/config/plugins/agy-powertools/scripts/launch-macos.mjs"');
-
-  await removeBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  tree = mac.render();
-  assert.ok(findByTestId(tree, 'agy-mac-launcher-create'));
-  assert.equal(findByTestId(tree, 'agy-mac-launcher-remove'), null);
-  mac.panels.dispose();
-
-  // Error handling surfaces inline error feedback cleanly
-  const errMac = renderSettings({
-    platform: 'darwin',
-    language: 'en',
-    initialStatus: { supported: true, exists: false, cliCommand: 'node launch-macos.mjs' },
-    createFail: 'Antigravity.app was not found'
-  });
-  let errTree = errMac.render();
-  findByTestId(errTree, 'agy-settings-cat-system').props.onClick();
-  errTree = errMac.render();
-  await findByTestId(errTree, 'agy-mac-launcher-create').props.onClick();
-  await new Promise(r => setImmediate(r));
-  errTree = errMac.render();
-  const fbErr = findByTestId(errTree, 'agy-mac-launcher-feedback');
-  assert.ok(fbErr);
-  assert.equal(fbErr.props['data-tone'], 'error');
-  assert.match(collectText(fbErr), /Antigravity\.app was not found/);
-  assert.doesNotMatch(collectText(errTree), /[\u00b7\u2022\u2027\u30fb]/);
-  errMac.panels.dispose();
-});
-
-test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿, across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
+test('duration carries >= 1h and tokens carry >= 1e9 to B across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-fmt';
   p.context.__agyToZhTw = toZhTw;
@@ -3658,7 +2574,7 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿, ac
     return [];
   };
 
-  let stored = { enabled: true, contextRing: true, speedStats: true, timing: true, turnMeta: true, language: 'zh-CN', tokenUnit: 'compact' };
+  let stored = { enabled: true, contextRing: true, speedStats: true };
   const sampleState = {
     conversationId: 'conv-fmt',
     modelName: 'Gemini 4 Carbon',
@@ -3743,30 +2659,17 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿, ac
     return '';
   };
 
-  // 1. Default zh-CN + compact: hours carry, >=1e9 carries to B
-  let ringText = collectText(renderedByKind.get('ring'));
-  let compText = collectText(renderedByKind.get('completion'));
-  let metaText = collectText(renderedByKind.get('turn-meta'));
+  // Hours carry, >=1e9 carries to B (compact token unit is fixed)
+  const ringText = collectText(renderedByKind.get('ring'));
+  const metaText = collectText(renderedByKind.get('turn-meta'));
   assert.match(ringText, /1\.18B/);
   assert.match(ringText, /14\.2M/);
   assert.match(ringText, /237\.7k/);
   assert.match(ringText, /21小时53分18秒/);
   assert.match(ringText, /2分5秒/);
   assert.match(ringText, /42秒/);
-  assert.match(compText, /用时 21小时53分18秒/);
-  assert.doesNotMatch(`${ringText} ${compText} ${metaText}`, /[\u00b7\u2022\u2027\u30fb]/);
-
-  // 2. Switch to zh-CN + zh units
-  await capturedEnv.change({ tokenUnit: 'zh' });
-  ringText = collectText(renderedByKind.get('ring'));
-  metaText = collectText(renderedByKind.get('turn-meta'));
-  assert.match(ringText, /11\.83亿/);
-  assert.match(ringText, /1421万/);
-  assert.match(ringText, /23\.77万 \/ 100万/);
-  assert.match(ringText, /\b8540\b/);
-  assert.match(ringText, /\b381\b/);
-  assert.match(metaText, /23\.77万/);
-  assert.match(metaText, /1\.5万/);
+  assert.match(metaText, /237\.7k/);
+  assert.match(metaText, /15\.0k/);
   assert.doesNotMatch(`${ringText} ${metaText}`, /[\u00b7\u2022\u2027\u30fb]/);
 
   p.context.__agyPowertools.dispose();
@@ -3864,7 +2767,7 @@ test('QuickPopover tracks available width and preserves its content and width du
   vm.runInContext(panelsCode, ctx);
   const panels = ctx.__agyPanels({
     t: v => v,
-    options: () => ({ enabled: true, titlebarQuickPanel: quickEnabled, language: 'zh-CN' }),
+    options: () => ({ enabled: true, quickOverview: quickEnabled, language: 'zh-CN' }),
     dashboard: () => null,
     loadDashboard: () => Promise.resolve(null),
     loadProxyStatus: () => Promise.resolve(null),
@@ -3958,584 +2861,6 @@ test('QuickPopover tracks available width and preserves its content and width du
   assert.equal(pass.tree, null);
   assert.equal(winListeners.get('resize')?.size || 0, 0);
   panels.dispose();
-});
-
-test('Issues #115/#116: muted & icon-only composer indicators, inline composer quota + 268px MD3 wavy popover, independent composerQuotaWindow', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-115-116';
-  const renderedByKind = new Map();
-  const rootMounts = new Map();
-  let sidebarInsertCalls = 0;
-
-  const makeBox = extra => ({
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    nextSibling: null,
-    parentElement: null,
-    getBoundingClientRect() { return { width: 640, height: 104 }; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    insertBefore(node, before) {
-      if (this === sidebarFooter) sidebarInsertCalls++;
-      const idx = this.children.indexOf(node);
-      if (idx >= 0) this.children.splice(idx, 1);
-      node.isConnected = true;
-      node.parentElement = this;
-      if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
-      else this.children.push(node);
-      this.firstChild = this.children[0] || null;
-      for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
-    },
-    remove() {
-      if (this.parentElement) {
-        const idx = this.parentElement.children.indexOf(this);
-        if (idx >= 0) this.parentElement.children.splice(idx, 1);
-        this.parentElement.firstChild = this.parentElement.children[0] || null;
-        for (let i = 0; i < this.parentElement.children.length; i++) {
-          this.parentElement.children[i].nextSibling = this.parentElement.children[i + 1] || null;
-        }
-      }
-      this.isConnected = false;
-      this.parentElement = null;
-    },
-    ...extra
-  });
-
-  const sidebarFooter = makeBox({});
-  const mainCard = makeBox({ cid: 'conv-115-116' });
-  const mainFooter = makeBox({});
-  const flexRow = makeBox({});
-  mainCard.insertBefore(mainFooter);
-  mainFooter.insertBefore(flexRow);
-  const model = makeBox({
-    textContent: 'Gemini 4 Carbon',
-    parentElement: flexRow,
-    closest: sel => sel === '.surface-composer-card' ? mainCard : sel === '.agy-composer-footer' ? mainFooter : null
-  });
-  mainCard.querySelector = sel => sel === '[data-testid="model-selector-trigger"]' ? model : null;
-
-  const subFooter = makeBox({});
-  const subCard = makeBox({
-    cid: 'sub-115',
-    querySelector: sel => sel.includes('.agy-composer-footer') ? subFooter : null
-  });
-  subCard.insertBefore(subFooter);
-
-  const settingsBtn = makeBox({ parentElement: sidebarFooter });
-  sidebarFooter.children.push(settingsBtn);
-  sidebarFooter.firstChild = settingsBtn;
-
-  p.document.querySelector = sel => sel === '[data-testid="settings-button"]' ? settingsBtn : null;
-  p.document.querySelectorAll = sel => {
-    if (sel === '[data-testid="model-selector-trigger"]') return [model];
-    if (sel === '.surface-composer-card') return [mainCard, subCard];
-    return [];
-  };
-  p.context.getComputedStyle = el => el === mainCard ? { borderRadius: '20px', display: 'flex' } : { display: 'flex' };
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useRef: init => ({ current: init }),
-    useId: () => ':r115:',
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: fn => { fn(); },
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.HC = ({ children }) => children;
-  p.context.IC = ({ children }) => children;
-  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
-  p.context.KC = ({ children }) => children;
-  p.context.Uy = 'button';
-  p.context.k0 = 'div';
-  p.context.dq = 'icon';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.composerCascadeId = el => el?.cid || '';
-  const navigated = [];
-  p.context.__agyNativeAdapter.router = () => ({ navigate: arg => navigated.push(arg) });
-  p.context.__agyNativeAdapter.subagents = () => [{ id: 'sub-115', parentId: 'conv-115-116', title: 'Worker', status: 'running', stepCount: 2 }];
-
-  let quotaFractionGemini = 0.88;
-  let quotaFractionGeminiWeekly = 0.42;
-  let quotaFractionClaude = 0.14;
-  const activeAccount = { id: 'active', email: 'active@example.com' };
-  p.context.__agyNativeAdapter.capabilities = () => activeAccount;
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [
-          {
-            displayName: 'Gemini Models',
-            buckets: [
-              { bucketId: 'gemini-5h', window: '5h', remainingFraction: quotaFractionGemini, resetTimeMs: Date.now() + 3_600_000 },
-              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: quotaFractionGeminiWeekly, resetTimeMs: Date.now() + 86_400_000 * 2 }
-            ]
-          },
-          {
-            displayName: 'Claude / GPT',
-            buckets: [
-              { bucketId: 'claude-5h', window: '5h', remainingFraction: quotaFractionClaude, resetTimeMs: Date.now() + 1_800_000 }
-            ]
-          }
-        ]
-      }
-    })
-  });
-
-  let ringRenderCount = 0;
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      const kind = mount.dataset?.agyPowertoolsRoot;
-      rootMounts.set(kind, mount);
-      return {
-        render(tree) {
-          renderedByKind.set(kind, tree);
-          if (kind === 'ring') ringRenderCount++;
-        },
-        unmount() {
-          if (rootMounts.get(kind) === mount) rootMounts.delete(kind);
-        }
-      };
-    }
-  };
-
-  let env = null;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = value => {
-    env = value;
-    return {
-      Page: () => null,
-      Sidebar: () => null,
-      AccountSwitcher: () => ({ type: 'div', props: { 'data-testid': 'mock-switcher' }, children: [] }),
-      dispose() {}
-    };
-  };
-
-  let curSettings = {
-    enabled: true,
-    language: 'zh-CN',
-    contextRing: true,
-    speedStats: true,
-    composerIndicatorTone: 'semantic',
-    composerIndicatorCompact: false,
-    composerQuota: true,
-    composerQuotaWindow: 'auto',
-    multiAccount: true,
-    accountSwitcher: true,
-    subagentTelemetry: true
-  };
-  const makeState = () => ({
-    conversationId: 'conv-115-116',
-    stateRev: 1,
-    settings: { ...curSettings },
-    contextWindow: { usedPercent: 88, usedTokens: 88000, maxTokens: 100000, categories: [] },
-    telemetry: { turnCount: 1, stepCount: 3, totalTokens: 90000, latestTps: 78, tps: 78, requestCount: 1, errorCount: 0, toolCount: 1 },
-    progress: { status: 'complete', tasks: [] },
-    turns: [],
-    requests: []
-  });
-
-  p.context.__agyInitialSettings = { ...curSettings };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { ...curSettings });
-      else if (req.method === 'settings.set') { curSettings = { ...curSettings, ...req.settings }; p.context.__agyPowertoolsReceive(req.id, { ...curSettings }); }
-      else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, makeState());
-      else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          activeId: activeAccount.id, accounts: [activeAccount], confirmedQuotaEmail: activeAccount.email, canRecordQuota: true
-        });
-      }
-      else if (req.method === 'subagents.stats') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          items: {
-            'sub-115': {
-              conversationId: 'sub-115',
-              modelName: 'Gemini 4 Flash',
-              shortModel: 'Flash',
-              contextWindow: { usedPercent: 96, usedTokens: 96000, maxTokens: 100000, categories: [] },
-              telemetry: { totalTokens: 96000, tps: 84, latestTps: 84, requestCount: 1, errorCount: 0, toolCount: 1 }
-            }
-          }
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, {});
-      }
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 40));
-
-  const renderTree = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderTree);
-    if (typeof node.type === 'function') {
-      const states = [];
-      let idx = 0;
-      const prevState = p.context.React.useState;
-      const prevEffect = p.context.React.useEffect;
-      p.context.React.useState = init => {
-        const i = idx++;
-        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-        return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
-      };
-      p.context.React.useEffect = fn => { fn(); };
-      try {
-        let out = node.type({ ...node.props, children: node.children });
-        idx = 0;
-        p.context.React.useEffect = () => {};
-        out = node.type({ ...node.props, children: node.children });
-        return renderTree(out);
-      } finally {
-        p.context.React.useState = prevState;
-        p.context.React.useEffect = prevEffect;
-      }
-    }
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderTree) };
-  };
-  const findById = (node, id) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
-    if (node.props?.['data-testid'] === id) return node;
-    return findById(node.children, id);
-  };
-  const findAll = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const x of node) findAll(x, pred, out); return out; }
-    if (pred(node)) out.push(node);
-    findAll(node.children, pred, out);
-    return out;
-  };
-  const collectText = node => {
-    if (node == null || typeof node === 'boolean') return '';
-    if (typeof node === 'string' || typeof node === 'number') return String(node);
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    return collectText(node.children);
-  };
-
-  // 1. Semantic mode: bright warning/success colors on main + subagent triggers, auto window picks lower weekly 42% (warning amber)
-  let mainTree = renderTree(renderedByKind.get('ring'));
-  assert.equal(flexRow.children.includes(rootMounts.get('ring')), true, 'main telemetry indicators stay inline inside .agy-composer-footer flex row');
-  assert.match(collectText(findById(mainTree, 'agy-context-ring-trigger')), /88%/);
-  assert.match(collectText(findById(mainTree, 'agy-speed-stats-trigger')), /78 tok\/s/);
-  assert.equal(findById(mainTree, 'agy-context-ring-trigger').props.style.color, 'var(--warning)');
-  assert.equal(findById(mainTree, 'agy-speed-stats-trigger').props.style.color, 'var(--success)');
-  const quotaTrigger = findById(mainTree, 'agy-composer-quota-trigger');
-  assert.ok(quotaTrigger);
-  assert.equal(quotaTrigger.props['data-window'], 'weekly');
-  assert.equal(quotaTrigger.props['data-percent'], '42');
-  assert.equal(quotaTrigger.props.style.color, 'var(--warning)');
-  assert.ok(collectText(quotaTrigger).includes('42%'));
-  assert.equal(findAll(mainTree, n => String(n.props?.className || '').includes('agy-composer-label')).length, 3);
-
-  // Popover renders 268px MD3 Expressive wavy bar layout (no 当前 pill, 13px group headers > sub-rows, wavy SVG bars, sleek ghost link footer)
-  const quotaPop = findById(mainTree, 'agy-composer-quota-popover');
-  assert.ok(quotaPop);
-  assert.match(String(quotaPop.props.className || ''), /!w-\[268px\]/);
-  const densityCss = p.nodes.find(el => el.dataset?.agyDensityStyle === '')?.textContent || '';
-  assert.match(densityCss, /\[data-testid="agy-composer-quota-popover"\]\{width:268px!important\}/);
-  const popText = collectText(quotaPop);
-  assert.ok(popText.includes('Gemini'));
-  assert.ok(popText.includes('88%'));
-  assert.ok(popText.includes('42%'));
-  assert.ok(popText.includes('Claude/GPT'));
-  assert.ok(popText.includes('14%'));
-  assert.equal(popText.includes('当前'), false, 'ComposerQuotaDetails must not show loud 当前 pill badge');
-  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(popText), false);
-  const group0 = findById(quotaPop, 'agy-composer-quota-group-0');
-  const group1 = findById(quotaPop, 'agy-composer-quota-group-1');
-  assert.equal(group0.props['data-active'], 'true');
-  assert.equal(group1.props['data-active'], undefined);
-  const title0 = findById(group0, 'agy-composer-quota-group-title-0');
-  const title1 = findById(group1, 'agy-composer-quota-group-title-1');
-  assert.equal(title0.props.style.fontSize, 13);
-  assert.equal(title0.props.style.fontWeight, 'var(--agy-fw-semibold, 600)');
-  assert.equal(title0.props.style.color, 'var(--foreground)');
-  assert.equal(title1.props.style.fontSize, 13);
-  assert.equal(title1.props.style.color, 'color-mix(in srgb, var(--foreground) 84%, transparent)');
-  const activeDot = findAll(group0, n => String(n.props?.className || '').includes('w-1.5 h-1.5 rounded-full'))[0];
-  const inactiveDot = findAll(group1, n => String(n.props?.className || '').includes('w-1.5 h-1.5 rounded-full'))[0];
-  assert.equal(activeDot.props.style.background, 'var(--primary)');
-  assert.equal(inactiveDot.props.style.background, 'color-mix(in srgb, var(--muted-foreground) 45%, transparent)');
-  const quotaBars = findAll(quotaPop, n => n.props?.['data-testid'] === 'agy-quota-progress-bar');
-  assert.equal(quotaBars.length, 3);
-  for (const bar of quotaBars) {
-    assert.equal(bar.type, 'div');
-    assert.equal(bar.props.style.height, 6);
-    assert.equal(bar.props.style.borderRadius, 9999);
-    const fills = findAll(bar, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
-    assert.equal(fills.length, 1, 'partial quota must render straight rounded fill bar');
-    assert.equal(fills[0].props.style.borderRadius, 9999);
-  }
-  assert.equal(findAll(quotaBars[0], n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--primary)');
-  assert.equal(findAll(quotaBars[2], n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--warning)');
-  const openTabBtn = findById(quotaPop, 'agy-composer-quota-open-tab');
-  assert.equal(openTabBtn.type, 'button');
-  assert.equal(openTabBtn.props.variant, undefined, 'Footer link must be sleek ghost link button, not secondary block button');
-  assert.match(String(openTabBtn.props.className || ''), /justify-between/);
-  assert.equal(findAll(openTabBtn, n => n.type === 'svg').length, 1);
-  openTabBtn.props.onClick();
-  assert.deepEqual(JSON.parse(JSON.stringify(navigated)), [{ to: '/powertools' }]);
-
-  // Sidebar footer keeps only the native settings button (no sidebar quota strip) with zero insertBefore ping-pong
-  assert.deepEqual(
-    sidebarFooter.children.map(c => c.dataset?.agyPowertoolsRoot || 'settings-btn'),
-    ['settings-btn']
-  );
-  const insertsBeforeStableRefresh = sidebarInsertCalls;
-  await env.refreshState();
-  assert.equal(sidebarInsertCalls, insertsBeforeStableRefresh, 'account-switcher must not ping-pong insertBefore');
-
-  // 2. Muted + Compact mode + independent composerQuotaWindow (5h)
-  const rendersBeforeTone = ringRenderCount;
-  await env.change({ composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuotaWindow: '5h' });
-  assert.ok(ringRenderCount > rendersBeforeTone, 'composerRingSig must re-render NativeEntry on tone/compact/window change');
-
-  mainTree = renderTree(renderedByKind.get('ring'));
-
-  // Main composer triggers: muted gray (color undefined), icon-only (size: 'icon', 0 .agy-composer-label spans), composerQuotaWindow='5h' -> 88%
-  for (const id of ['agy-context-ring-trigger', 'agy-speed-stats-trigger', 'agy-composer-quota-trigger']) {
-    const btn = findById(mainTree, id);
-    assert.ok(btn, `Expected ${id}`);
-    assert.equal(btn.props.style.color, undefined, `${id} must suppress bright color in muted mode`);
-    assert.equal(btn.props.size, 'icon', `${id} must use compact icon size when composerIndicatorCompact is true`);
-    assert.equal(btn.props['data-indicator-tone'], 'muted');
-    assert.equal(btn.props['data-indicator-compact'], 'true');
-  }
-  assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-window'], '5h');
-  assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-percent'], '88');
-  assert.equal(findAll(mainTree, n => String(n.props?.className || '').includes('agy-composer-label')).length, 0);
-
-  // Swapping the quota window updates the composer trigger
-  const rendersBeforeSwap = ringRenderCount;
-  await env.change({ composerQuotaWindow: 'weekly' });
-  assert.ok(ringRenderCount > rendersBeforeSwap, 'composerRingSig must re-render on composerQuotaWindow change');
-  mainTree = renderTree(renderedByKind.get('ring'));
-  assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-window'], 'weekly');
-  assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-percent'], '42');
-
-  // Dual mode (composerQuotaWindow='both') merges 5h + weekly into ONE single concentric-ring button + ONE popover (方案 A1)
-  const rendersBeforeBoth = ringRenderCount;
-  await env.change({ composerQuotaWindow: 'both', composerIndicatorTone: 'semantic', composerIndicatorCompact: false });
-  assert.ok(ringRenderCount > rendersBeforeBoth, 'composerRingSig must re-render on composerQuotaWindow="both"');
-  mainTree = renderTree(renderedByKind.get('ring'));
-  const dualTrigger = findById(mainTree, 'agy-composer-quota-trigger');
-  assert.ok(dualTrigger, 'composerQuotaWindow="both" must render unified quota trigger');
-  assert.equal(findById(mainTree, 'agy-composer-quota-weekly-trigger'), null, 'must NOT duplicate into a second separate button');
-  assert.equal(findAll(mainTree, n => n.props?.['data-testid'] === 'agy-composer-quota-popover').length, 1, 'must open ONE unified quota popover');
-  assert.equal(dualTrigger.props['data-window'], 'both');
-  assert.equal(dualTrigger.props['data-percent'], '88/42');
-  assert.equal(dualTrigger.props['data-percent-5h'], '88');
-  assert.equal(dualTrigger.props['data-percent-weekly'], '42');
-  const dualRingSvg = findById(dualTrigger, 'agy-dual-quota-ring');
-  assert.ok(dualRingSvg, 'dual mode must render concentric DualQuotaRing SVG');
-  const outerArc = findAll(dualRingSvg, n => n.props?.['data-ring'] === '5h')[0];
-  const innerArc = findAll(dualRingSvg, n => n.props?.['data-ring'] === 'weekly')[0];
-  assert.equal(outerArc?.props?.stroke, 'var(--success)', 'outer 5h ring colored independently');
-  assert.equal(innerArc?.props?.stroke, 'var(--warning)', 'inner weekly ring colored independently');
-  const lbl5h = findById(dualTrigger, 'agy-composer-quota-5h-label');
-  const lblWeekly = findById(dualTrigger, 'agy-composer-quota-weekly-label');
-  assert.equal(collectText(lbl5h), '88%');
-  assert.equal(lbl5h.props.style.color, 'var(--success)');
-  assert.equal(collectText(lblWeekly), '42%');
-  assert.equal(lblWeekly.props.style.color, 'var(--warning)');
-  assert.match(collectText(dualTrigger), /88%\s*\/\s*42%/);
-
-  // Dual mode respects muted & compact settings (single concentric ring icon only!)
-  await env.change({ composerIndicatorTone: 'muted', composerIndicatorCompact: true });
-  mainTree = renderTree(renderedByKind.get('ring'));
-  const compactDual = findById(mainTree, 'agy-composer-quota-trigger');
-  assert.ok(compactDual);
-  assert.equal(compactDual.props.size, 'icon');
-  assert.equal(compactDual.props['data-indicator-tone'], 'muted');
-  assert.equal(compactDual.props['data-indicator-compact'], 'true');
-  assert.equal(findById(compactDual, 'agy-composer-quota-5h-label'), null, 'icon-only mode hides inline numbers');
-  const mutedDualSvg = findById(compactDual, 'agy-dual-quota-ring');
-  assert.equal(findAll(mutedDualSvg, n => n.props?.['data-ring'] === '5h')[0]?.props?.stroke, 'currentColor');
-  assert.equal(findAll(mutedDualSvg, n => n.props?.['data-ring'] === 'weekly')[0]?.props?.stroke, 'currentColor');
-
-  // 3. Responsive @container input-footer CSS rules & OBSERVER_IGNORE_SELECTOR cover unified quota trigger/popover, and NativeEntry has no useRevision() (Issue #89)
-  assert.match(source, /@container input-footer \(max-width: 500px\)[\s\S]*agy-composer-quota-trigger/);
-  assert.match(densityCss, /\.agy-composer-footer:has\(\[data-agy-powertools-root="ring"\],\[data-agy-powertools-root="subagent-composer"\]\) > :first-child\{overflow:hidden\}/);
-  assert.match(densityCss, /@container input-footer \(max-width: 500px\)[\s\S]*agy-speed-stats-trigger.*\.agy-composer-label\{display:none\}/);
-  assert.match(densityCss, /@container input-footer \(max-width: 240px\)/);
-  assert.match(source, /OBSERVER_IGNORE_SELECTOR[\s\S]*agy-composer-quota-popover/);
-  const nativeEntrySrc = source.slice(source.indexOf('function NativeEntry('), source.indexOf('function ToolDetails('));
-  assert.equal(nativeEntrySrc.includes('useRevision'), false, 'NativeEntry must not call useRevision() to preserve Issue #89 IME guard');
-
-  // 4. The sidebar footer still holds only settings-btn after a settings change
-  await env.change({ composerQuota: true });
-  assert.equal(rootMounts.has('account-switcher'), false);
-  assert.deepEqual(
-    sidebarFooter.children.filter(c => c.isConnected).map(c => c.dataset?.agyPowertoolsRoot || 'settings-btn'),
-    ['settings-btn']
-  );
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('ComposerQuotaDetails straight progress bars cover 0%, 1%, partial, and 100% states with clean hierarchy', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-md3-wavy';
-  let ringTree = null;
-  const makeBox = extra => ({
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    nextSibling: null,
-    parentElement: null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    insertBefore(node) { node.isConnected = true; this.children.push(node); },
-    remove() { this.isConnected = false; },
-    ...extra
-  });
-  const card = makeBox({ cid: 'conv-md3-wavy' });
-  const flexRow = makeBox({});
-  const model = makeBox({
-    textContent: 'Gemini 4 Pro',
-    parentElement: flexRow,
-    closest: sel => sel === '.surface-composer-card' ? card : null
-  });
-  card.querySelector = sel => sel === '[data-testid="model-selector-trigger"]' ? model : null;
-  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [model] : [];
-  p.context.getComputedStyle = () => ({ display: 'flex' });
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: fn => { fn(); },
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.HC = ({ children }) => children;
-  p.context.IC = ({ children }) => children;
-  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
-  p.context.KC = ({ children }) => children;
-  p.context.Uy = 'button';
-  p.context.dq = 'icon';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.composerCascadeId = el => el?.cid || '';
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [
-          {
-            displayName: 'Gemini Models',
-            buckets: [
-              { bucketId: 'g-5h', window: '5h', remainingFraction: 0.87, resetTimeMs: Date.now() + 4_020_000 },
-              { bucketId: 'g-wk', window: 'weekly', remainingFraction: 0.09, resetTimeMs: Date.now() + 86_400_000 * 5 }
-            ]
-          },
-          {
-            displayName: 'Claude / GPT',
-            buckets: [
-              { bucketId: 'c-5h', window: '5h', remainingFraction: 1.0, resetTimeMs: null },
-              { bucketId: 'c-wk', window: 'weekly', remainingFraction: 0.0, resetTimeMs: Date.now() + 86_400_000 }
-            ]
-          },
-          {
-            displayName: 'Argon',
-            buckets: [
-              { bucketId: 'a-5h', window: '5h', remainingFraction: 0.01, resetTimeMs: Date.now() + 3_600_000 }
-            ]
-          }
-        ]
-      }
-    })
-  });
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'ring') ringTree = tree; },
-        unmount() {}
-      };
-    }
-  };
-  const settings = { enabled: true, language: 'zh-CN', composerQuota: true, composerQuotaWindow: 'auto', contextRing: false, speedStats: false };
-  p.context.__agyInitialSettings = { ...settings };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { ...settings });
-      else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-md3-wavy', contextWindow: { usedPercent: 10, usedTokens: 1000, maxTokens: 10000, categories: [] }, telemetry: {}, turns: [], requests: [] });
-      else p.context.__agyPowertoolsReceive(req.id, {});
-    });
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 40));
-
-  const renderTree = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderTree);
-    if (typeof node.type === 'function') return renderTree(node.type({ ...node.props, children: node.children }));
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderTree) };
-  };
-  const findAll = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const x of node) findAll(x, pred, out); return out; }
-    if (pred(node)) out.push(node);
-    findAll(node.children, pred, out);
-    return out;
-  };
-  const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
-  const collectText = node => {
-    if (node == null || typeof node === 'boolean') return '';
-    if (typeof node === 'string' || typeof node === 'number') return String(node);
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    return collectText(node.children);
-  };
-
-  const tree = renderTree(ringTree);
-  const pop = findById(tree, 'agy-composer-quota-popover');
-  assert.ok(pop);
-  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(collectText(pop)), false);
-
-  // Typography hierarchy: 13px group titles > 12px percentages > 11.5px window labels > 11px countdowns
-  const title0 = findById(pop, 'agy-composer-quota-group-title-0');
-  assert.equal(title0.props.style.fontSize, 13);
-  const g5h = findById(pop, 'agy-composer-quota-bucket-0-5h');
-  const g5hSpans = findAll(g5h, n => n.type === 'span' && n.props?.style?.fontSize != null);
-  assert.deepEqual(g5hSpans.map(s => s.props.style.fontSize), [11.5, 11, 12]);
-  assert.equal(g5hSpans[2].props.style.color, 'var(--foreground)');
-
-  // 87% active pool -> 6px rounded bar + primary fill
-  const bar87 = findAll(g5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
-  assert.equal(bar87.props.style.height, 6);
-  const fill87 = findAll(bar87, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
-  assert.equal(fill87.length, 1);
-  assert.equal(fill87[0].props.style.width, '87%');
-  assert.equal(fill87[0].props.style.background, 'var(--primary)');
-
-  // 9% critical -> red error color on pct and bar fill
-  const gWk = findById(pop, 'agy-composer-quota-bucket-0-weekly');
-  const bar9 = findAll(gWk, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
-  assert.equal(findAll(bar9, n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--error)');
-
-  // 100% inactive pool -> full 100% fill with slate-blue mix color
-  const c5h = findById(pop, 'agy-composer-quota-bucket-1-5h');
-  const bar100 = findAll(c5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
-  const fill100 = findAll(bar100, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
-  assert.equal(fill100.length, 1);
-  assert.equal(fill100[0].props.style.width, '100%');
-  assert.equal(fill100[0].props.style.background, 'color-mix(in srgb, var(--primary) 52%, var(--muted-foreground))');
-
-  // 0% empty -> omits active fill, shows clean rounded track only
-  const cWk = findById(pop, 'agy-composer-quota-bucket-1-weekly');
-  const bar0 = findAll(cWk, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
-  assert.equal(bar0.props['data-percent'], '0');
-  assert.equal(findAll(bar0, n => n.props?.['data-testid'] === 'agy-quota-progress-fill').length, 0);
-
-  // 1% tiny -> visible rounded fill cap with minWidth: 4
-  const a5h = findById(pop, 'agy-composer-quota-bucket-2-5h');
-  const bar1 = findAll(a5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
-  const fill1 = findAll(bar1, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
-  assert.equal(fill1.length, 1);
-  assert.equal(fill1[0].props.style.width, '1%');
-  assert.equal(fill1[0].props.style.minWidth, 4);
-
-  p.context.__agyPowertools.dispose();
 });
 
 test('Issue #114: pinOverview keeps Overview docked in narrow windows, mounts inline header Pin button, and cleans up cleanly', async () => {
@@ -4856,7 +3181,7 @@ test('Issue #114: pinOverview keeps Overview docked in narrow windows, mounts in
   }
 });
 
-test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under Sidebar & layout with bilingual search', () => {
+test('Issue #114: Settings panel renders two groups and places pinOverview below keepOverviewOpen under Stats', () => {
   const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const hookStore = new Map();
   let curHooks = [];
@@ -4911,7 +3236,7 @@ test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under
     XP: 'switch'
   });
   vm.runInContext(panelsCode, ctx);
-  let opts = { enabled: true, language: 'zh-CN', keepOverviewOpen: true, pinOverview: false };
+  let opts = { enabled: true, keepOverviewOpen: true, pinOverview: false };
   const panels = ctx.__agyPanels({
     t: s => s,
     options: () => opts,
@@ -4953,125 +3278,30 @@ test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under
   };
   const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
 
-  // Render Settings -> click 'layout' category tab -> verify pinOverview sits right after keepOverviewOpen
-  let tree = renderTree(React.createElement(panels.Settings));
-  const layoutTab = findById(tree, 'agy-settings-cat-layout');
-  assert.ok(layoutTab);
-  layoutTab.props.onClick();
-
-  tree = renderTree(React.createElement(panels.Settings));
+  // Render Settings -> two groups only (Appearance, Stats); pinOverview sits right after keepOverviewOpen
+  const tree = renderTree(React.createElement(panels.Settings));
+  const sections = findAll(tree, n => n.type === 'section');
+  assert.deepEqual(sections.map(sec => sec.props.title), ['外观', '统计']);
   const rows = findAll(tree, n => n.type === 'row' && typeof n.props?.['data-testid'] === 'string');
   const rowIds = rows.map(r => r.props['data-testid']);
-  const keepIdx = rowIds.indexOf('agy-setting-row-keepOverviewOpen');
-  const pinIdx = rowIds.indexOf('agy-setting-row-pinOverview');
-  assert.ok(keepIdx >= 0 && pinIdx === keepIdx + 1, `Expected pinOverview right after keepOverviewOpen, got ${rowIds.join(',')}`);
-  const pinRow = rows[pinIdx];
+  assert.deepEqual(rowIds, [
+    'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact',
+    'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
+    'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch'
+  ]);
+  const pinRow = rows[rowIds.indexOf('agy-setting-row-pinOverview')];
   assert.equal(pinRow.props.label, '窄窗口固定概览面板');
   assert.equal(pinRow.props.description, '默认关闭。开启后在窗口缩窄时保持右侧概览侧停不自动隐藏，也可点概览右上角图钉快速切换。');
   pinRow.props.rightElement.props.onCheckedChange(true);
   assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ pinOverview: true }]);
 
-  // Bilingual search finds pinOverview by Chinese & English keywords
-  const searchInput = findById(tree, 'agy-settings-search');
-  assert.ok(searchInput);
-  for (const query of ['图钉', '窄窗口', 'dock', 'narrow', 'pin']) {
-    searchInput.props.onChange({ target: { value: query } });
-    const filtered = renderTree(React.createElement(panels.Settings));
-    assert.ok(findById(filtered, 'agy-setting-row-pinOverview'), `Expected query "${query}" to match pinOverview`);
+  // Category tabs, cross-group search, import/export and per-group reset are gone
+  for (const id of ['agy-settings-categories', 'agy-settings-search', 'agy-export-settings-btn', 'agy-import-settings-btn', 'agy-section-reset-features-telemetry']) {
+    assert.equal(findById(tree, id), null, id);
   }
   panels.dispose();
 });
 
-
-test('Issue #136 dual composerQuotaWindow="both" renders exactly 1 trigger for a single-bucket model (no duplicate)', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-single-bucket';
-  let ringEl = null;
-  const makeBox = extra => ({
-    children: [], isConnected: true, firstChild: null, nextSibling: null, parentElement: null,
-    querySelector: () => null, querySelectorAll: () => [],
-    insertBefore(node) { node.isConnected = true; this.children.push(node); },
-    remove() { this.isConnected = false; },
-    ...extra
-  });
-  const card = makeBox({ cid: 'conv-single-bucket' });
-  const flexRow = makeBox({});
-  const model = makeBox({
-    textContent: 'Argon Preview',
-    parentElement: flexRow,
-    closest: sel => sel === '.surface-composer-card' ? card : null
-  });
-  card.querySelector = sel => sel === '[data-testid="model-selector-trigger"]' ? model : null;
-  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [model] : [];
-  p.context.getComputedStyle = () => ({ display: 'flex' });
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: fn => { fn(); },
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.HC = ({ children }) => children;
-  p.context.IC = ({ children }) => children;
-  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
-  p.context.KC = ({ children }) => children;
-  p.context.Uy = 'button';
-  p.context.dq = 'icon';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.composerCascadeId = el => el?.cid || '';
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [
-          {
-            displayName: 'Argon',
-            buckets: [{ bucketId: 'argon-5h', window: '5h', remainingFraction: 0.64 }]
-          }
-        ]
-      }
-    })
-  });
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(el) { if (mount.dataset?.agyPowertoolsRoot === 'ring') ringEl = el; },
-        unmount() {}
-      };
-    }
-  };
-  const settings = { enabled: true, composerQuota: true, composerQuotaWindow: 'both', contextRing: false, speedStats: false };
-  p.context.__agyInitialSettings = { ...settings };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { ...settings });
-      else p.context.__agyPowertoolsReceive(req.id, {});
-    });
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-
-  const renderTree = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderTree);
-    if (typeof node.type === 'function') return renderTree(node.type({ ...(node.props || {}), children: node.children }));
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderTree) };
-  };
-  const findAll = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const x of node) findAll(x, pred, out); return out; }
-    if (pred(node)) out.push(node);
-    findAll(node.children, pred, out);
-    return out;
-  };
-  const tree = renderTree(ringEl);
-  const triggers = findAll(tree, n => String(n.props?.['data-testid'] || '').startsWith('agy-composer-quota-') && String(n.props?.['data-testid']).endsWith('-trigger'));
-  assert.equal(triggers.length, 1, 'single-bucket model must render exactly 1 trigger under both mode');
-  assert.equal(triggers[0].props['data-testid'], 'agy-composer-quota-trigger');
-  assert.equal(triggers[0].props['data-window'], '5h');
-  assert.equal(triggers[0].props['data-percent'], '64');
-  p.context.__agyPowertools.dispose();
-});
 
 
 test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step cache split bar and SessionStatsDetails scoped SVG throughput sparkline', async () => {
@@ -5348,276 +3578,6 @@ test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step 
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-cache-axis').length, 0);
 
   p.context.__agyPowertools.dispose();
-});
-
-test('Issue #135 long paste auto-attaches unique .txt files with strict safety guards and rejection recovery', async () => {
-  const setup = (initialSettings = {}, { attachImpl, existingAttachments = () => [], supportedMimeTypes, sshRemote = null, execCommandImpl, pasteError, pasteFileMaxBytes } = {}) => {
-    const p = page(true);
-    let env = null;
-    const hostCalls = [];
-    const attachedBatches = [];
-    const dispatchedEvents = [];
-    const execCalls = [];
-    const pasteCalls = [];
-    const fileReferences = [];
-    let pasteRead;
-    p.document.execCommand = (cmd, ui, val) => {
-      execCalls.push({ cmd, ui, val });
-      return typeof execCommandImpl === 'function' ? execCommandImpl(cmd, ui, val) : true;
-    };
-    p.context.File = File;
-    p.context.Blob = Blob;
-    p.context.TextEncoder = TextEncoder;
-    if (pasteFileMaxBytes !== undefined) p.context.__agyPasteFileMaxBytes = pasteFileMaxBytes;
-    p.context.FileReader = class {
-      readAsDataURL(blob) {
-        pasteRead = blob.arrayBuffer().then(bytes => {
-          this.result = `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`;
-          this.onload();
-        });
-      }
-    };
-    if (sshRemote) p.context.sshRemote = sshRemote;
-    const composerEditable = {
-      nodeType: 1,
-      isConnected: true,
-      focused: false,
-      focus() { this.focused = true; },
-      dispatchEvent(evt) { dispatchedEvents.push(evt); return true; },
-      closest(sel) {
-        if (sel.includes('[contenteditable="true"]')) return composerEditable;
-        if (sel.includes('.surface-composer-card') || sel.includes('agent-input-box')) return { className: 'surface-composer-card' };
-        return null;
-      }
-    };
-    const box = {
-      supportedMimeTypes,
-      getMediaAttachments: () => existingAttachments(),
-      attachFiles: files => {
-        attachedBatches.push(files);
-        if (typeof attachImpl === 'function') return attachImpl(files);
-        return Promise.resolve();
-      }
-    };
-    const lexicalEditor = { focused: false, focus() { this.focused = true; } };
-    p.context.__agyNativeAdapter.findComposer = el => (el === composerEditable ? { box, editor: lexicalEditor } : null);
-    p.context.__agyNativeAdapter.canAttachMention = el => el === composerEditable;
-    p.context.__agyNativeAdapter.attachFileToComposer = async (file, el) => {
-      assert.equal(el, composerEditable);
-      fileReferences.push(file);
-    };
-    p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
-    p.context.__agyNativeAdapter.installPage = () => true;
-    p.context.__agyInitialSettings = { enabled: true, pasteCollapse: true, pasteCollapseThreshold: 2000, ...initialSettings };
-    p.context.__agyPowertoolsHost = raw => {
-      const req = JSON.parse(raw);
-      hostCalls.push(req);
-      queueMicrotask(() => {
-        if (req.method === 'settings.get') {
-          p.context.__agyPowertoolsReceive?.(req.id, p.context.__agyInitialSettings);
-        } else if (req.method === 'proxy.detect') {
-          p.context.__agyPowertoolsReceive?.(req.id, { ok: true, candidates: [], recommended: null });
-        } else {
-          p.context.__agyPowertoolsReceive?.(req.id, { ok: true });
-        }
-      });
-    };
-    p.context.__agyPowertoolsPasteHost = raw => {
-      const req = JSON.parse(raw);
-      pasteCalls.push(req);
-      queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, pasteError
-        ? { error: pasteError }
-        : { mode: 'mention', kind: 'file', uri: 'file:///test/pasted.txt', path: '/test/pasted.txt', name: 'pasted.txt' }));
-    };
-    vm.runInContext(source, p.context);
-    const firePaste = ({ target = composerEditable, text = '', files = [], items = [], defaultPrevented = false } = {}) => {
-      const evt = {
-        target,
-        defaultPrevented,
-        prevented: false,
-        stopped: false,
-        clipboardData: {
-          files,
-          items,
-          getData: type => (type === 'text/plain' ? text : '')
-        },
-        preventDefault() { this.prevented = true; this.defaultPrevented = true; },
-        stopImmediatePropagation() { this.stopped = true; }
-      };
-      for (const cb of p.callbacks.get('paste') || []) cb(evt);
-      return evt;
-    };
-    const settlePaste = async () => {
-      await pasteRead;
-      await new Promise(resolve => setImmediate(resolve));
-    };
-    return { p, env, hostCalls, attachedBatches, dispatchedEvents, execCalls, pasteCalls, fileReferences, composerEditable, lexicalEditor, firePaste, settlePaste };
-  };
-
-  // 2. pasteCollapse: false is a strict zero-op
-  {
-    const s = setup({ pasteCollapse: false });
-    const evt = s.firePaste({ text: 'a'.repeat(5000) });
-    assert.equal(evt.prevented, false);
-    assert.equal(evt.stopped, false);
-    assert.equal(s.attachedBatches.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 3. Below threshold (1999 < 2000) passes through untouched
-  {
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
-    const evt = s.firePaste({ text: 'b'.repeat(1999) });
-    assert.equal(evt.prevented, false);
-    assert.equal(s.attachedBatches.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 4. >= threshold attaches pasted-1.txt and avoids collision with existing pasted-1.txt -> pasted-2.txt
-  {
-    const currentMedia = [];
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { existingAttachments: () => currentMedia });
-    const longText1 = 'x'.repeat(2000);
-    const evt1 = s.firePaste({ text: longText1 });
-    assert.equal(evt1.prevented, true);
-    assert.equal(evt1.stopped, true);
-    assert.equal(s.attachedBatches.length, 1);
-    assert.equal(s.attachedBatches[0][0].name, 'pasted-1.txt');
-    assert.equal(s.attachedBatches[0][0].type, 'text/plain');
-    assert.equal(await s.attachedBatches[0][0].text(), longText1);
-
-    currentMedia.push({ description: 'pasted-1.txt' });
-    const longText2 = 'y'.repeat(2500);
-    const evt2 = s.firePaste({ text: longText2 });
-    assert.equal(evt2.prevented, true);
-    assert.equal(s.attachedBatches.length, 2);
-    assert.equal(s.attachedBatches[1][0].name, 'pasted-2.txt');
-    assert.equal(await s.attachedBatches[1][0].text(), longText2);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 5. Oversized UTF-8 text becomes a file reference without entering the editor.
-  {
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { pasteFileMaxBytes: 32 * 1024 * 1024 });
-    const hugeUtf8 = '0123456789abcdef\r\n'.repeat(200_000) + '日志'.repeat(546_667) + 'end';
-    assert.equal(Buffer.byteLength(hugeUtf8), 6_880_005);
-    const evt = s.firePaste({ text: hugeUtf8 });
-    assert.equal(evt.prevented, true);
-    assert.equal(evt.stopped, true);
-    await s.settlePaste();
-    assert.equal(s.pasteCalls.length, 1);
-    assert.equal(s.pasteCalls[0].method, 'file.savePastedText');
-    assert.equal(Buffer.from(s.pasteCalls[0].base64, 'base64').toString('utf8'), hugeUtf8);
-    assert.equal(s.fileReferences.length, 1);
-    assert.equal(s.fileReferences[0].uri, 'file:///test/pasted.txt');
-    assert.equal(s.attachedBatches.length, 0);
-    assert.equal(s.execCalls.length, 0);
-    assert.equal(s.dispatchedEvents.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  for (const { text, sshRemote, pasteError, detached, expectedCalls } of [
-    { text: 'x'.repeat(32 * 1024 * 1024 + 1), expectedCalls: 0 },
-    { text: '日志'.repeat(180_000), sshRemote: { kind: 'ssh' }, expectedCalls: 0 },
-    { text: '日志'.repeat(180_000), pasteError: 'disk full', expectedCalls: 1 },
-    { text: '日志'.repeat(180_000), detached: true, expectedCalls: 1 }
-  ]) {
-    const s = setup({}, { pasteError, sshRemote });
-    const evt = s.firePaste({ text });
-    if (detached) s.composerEditable.isConnected = false;
-    assert.equal(evt.prevented, true);
-    assert.equal(evt.stopped, true);
-    await s.settlePaste();
-    assert.equal(s.pasteCalls.length, expectedCalls);
-    assert.equal(s.fileReferences.length, 0);
-    assert.equal(s.attachedBatches.length, 0);
-    assert.equal(s.execCalls.length, 0);
-    assert.equal(s.dispatchedEvents.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 6. >= 5 existing attachments falls back to native paste
-  {
-    const fiveMedia = Array.from({ length: 5 }, (_, i) => ({ description: `file-${i}.png` }));
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { existingAttachments: () => fiveMedia });
-    const evt = s.firePaste({ text: 'z'.repeat(3000) });
-    assert.equal(evt.prevented, false);
-    assert.equal(s.attachedBatches.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 7. Clipboard image/file passthrough (both clipboardData.files and clipboardData.items kind==='file')
-  {
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
-    const evtFiles = s.firePaste({ text: 'i'.repeat(3000), files: [new File(['png'], 'shot.png', { type: 'image/png' })] });
-    assert.equal(evtFiles.prevented, false);
-    const evtItems = s.firePaste({ text: 'i'.repeat(3000), items: [{ kind: 'file', type: 'image/png' }] });
-    assert.equal(evtItems.prevented, false);
-    assert.equal(s.attachedBatches.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 8. Non-composer targets (Settings input, Monaco, terminal, non-composer contenteditable) pass through untouched
-  {
-    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
-    const nonComposerTargets = [
-      { nodeType: 1, closest: sel => (sel.includes('input') ? {} : null) },
-      { nodeType: 1, closest: sel => (sel.includes('.monaco-editor') ? {} : null) },
-      { nodeType: 1, closest: sel => (sel.includes('.xterm') ? {} : null) },
-      { nodeType: 1, closest: sel => (sel.includes('[data-agy-powertools-root]') ? {} : null) },
-      { nodeType: 1, closest: sel => (sel.includes('[contenteditable="true"]') ? { closest: () => null } : null) }
-    ];
-    for (const target of nonComposerTargets) {
-      const evt = s.firePaste({ target, text: 'n'.repeat(3000) });
-      assert.equal(evt.prevented, false);
-    }
-    assert.equal(s.attachedBatches.length, 0);
-    s.p.context.__agyPowertools.dispose();
-  }
-
-  // 9. SSH remote window or supportedMimeTypes rejecting text/plain falls back to native paste
-  {
-    const sshSetup = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { sshRemote: { kind: 'ssh' } });
-    assert.equal(sshSetup.firePaste({ text: 'r'.repeat(3000) }).prevented, false);
-    assert.equal(sshSetup.attachedBatches.length, 0);
-    sshSetup.p.context.__agyPowertools.dispose();
-
-    const noTextMime = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { supportedMimeTypes: new Map([['text/plain', false]]) });
-    assert.equal(noTextMime.firePaste({ text: 'm'.repeat(3000) }).prevented, false);
-    assert.equal(noTextMime.attachedBatches.length, 0);
-    noTextMime.p.context.__agyPowertools.dispose();
-  }
-
-  // 10. attachFiles rejection recovers full pasted text via execCommand, and via beforeinput fallback when execCommand returns false
-  {
-    const textBody = 'recover-me-'.repeat(220);
-    const s1 = setup(
-      { pasteCollapse: true, pasteCollapseThreshold: 2000 },
-      { attachImpl: () => Promise.reject(new Error('upload failed')), execCommandImpl: () => true }
-    );
-    const evt1 = s1.firePaste({ text: textBody });
-    assert.equal(evt1.prevented, true);
-    await new Promise(r => setImmediate(r));
-    await new Promise(r => setImmediate(r));
-    assert.equal(s1.execCalls.length, 1);
-    assert.equal(s1.execCalls[0].cmd, 'insertText');
-    assert.equal(s1.execCalls[0].val, textBody);
-    s1.p.context.__agyPowertools.dispose();
-
-    const s2 = setup(
-      { pasteCollapse: true, pasteCollapseThreshold: 2000 },
-      { attachImpl: () => Promise.reject(new Error('upload failed')), execCommandImpl: () => false }
-    );
-    const evt2 = s2.firePaste({ text: textBody });
-    assert.equal(evt2.prevented, true);
-    await new Promise(r => setImmediate(r));
-    await new Promise(r => setImmediate(r));
-    assert.equal(s2.dispatchedEvents.length, 1);
-    assert.equal(s2.dispatchedEvents[0].type, 'beforeinput');
-    assert.equal(s2.dispatchedEvents[0].inputType, 'insertText');
-    assert.equal(s2.dispatchedEvents[0].data, textBody);
-    s2.p.context.__agyPowertools.dispose();
-  }
 });
 
 test('Issue #169: installThemeTooltips hides via visibility, dedupes stale popups, cancels unhovered timers, uses on-demand pointermove, and dismisses on cancel/leave/hidden', () => {
@@ -5931,241 +3891,6 @@ test('same-version bundleHash mismatch disposes and re-initializes native-ui and
   assert.equal(adapterB.active, false);
 });
 
-test('Issue #208 native-ui wiring: toggling includeCliUsage refreshes the dashboard immediately', async () => {
-  const p = page(true);
-  const hostCalls = [];
-  let stored = {
-    enabled: true,
-    includeCliUsage: true,
-    language: 'zh-CN'
-  };
-  let env = null;
-
-  p.context.__agyPanels = value => { env = value; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyInitialSettings = { ...stored };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    hostCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'settings.set') {
-        stored = { ...stored, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, requests: [], errors: [] });
-      }
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  const dashCallsBefore = hostCalls.filter(c => c.method === 'dashboard').length;
-  await env.change({ includeCliUsage: false });
-  await new Promise(r => setImmediate(r));
-  assert.ok(hostCalls.filter(c => c.method === 'dashboard').length > dashCallsBefore);
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('PR #164 Office Preview lazy-loads only when enabled, guards in-flight ensureLoaded against disable/dispose races, and gates file context menu', async () => {
-  const hostCalls = [];
-  const timeoutsRecorded = [];
-  const renderedTrees = [];
-  let env = null;
-  let stored = {
-    enabled: true,
-    fileContextMenu: true,
-    officePreview: false,
-    language: 'en'
-  };
-  let deferEnsureLoaded = false;
-  let resolveDeferredEnsure = null;
-  let officeSyncCalls = 0;
-  let officeOpenCalls = 0;
-  let officeDisposeCalls = 0;
-
-  const p = page(true);
-  p.document.body.appendChild = child => p.document.body.append(child);
-  const activeOfficeTab = {
-    getAttribute: name => name === 'data-testid' ? 'tab-file__sheet.xlsx' : null,
-    textContent: 'sheet.xlsx'
-  };
-  p.document.querySelectorAll = sel => {
-    if (String(sel).includes('[role="tab"]')) return [activeOfficeTab];
-    return [];
-  };
-  p.context.window = { addEventListener() {}, innerWidth: 1280, innerHeight: 800 };
-  p.context.setTimeout = (_fn, ms) => { timeoutsRecorded.push(ms); return timeoutsRecorded.length; };
-  p.context.clearTimeout = () => {};
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: Symbol('Fragment'),
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useRef: init => ({ current: init }),
-    useEffect: () => {},
-    useLayoutEffect: () => {}
-  };
-  p.context.ReactDOM = {
-    createRoot: () => ({
-      render(tree) { renderedTrees.push(tree); },
-      unmount() {}
-    })
-  };
-  p.context.HC = props => props?.children;
-  p.context.IC = 'IC';
-  p.context.JC = 'JC';
-  p.context.KC = 'KC';
-  p.context.GC = 'GC';
-  p.context.dq = 'dq';
-  p.context.__agyPanels = value => { env = value; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.wrap = tree => tree;
-  p.context.__agyInitialSettings = { ...stored };
-
-  const installMockOfficeModule = () => {
-    p.context.__agyLoadOfficeVendor = () => ({});
-    p.context.__agyOfficePreview = {
-      sync() { officeSyncCalls++; return true; },
-      async openNativeTabOrSync() { officeOpenCalls++; return true; },
-      isActive() { return officeSyncCalls > 0 || officeOpenCalls > 0; },
-      dispose() { officeDisposeCalls++; }
-    };
-  };
-
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    hostCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'settings.set') {
-        stored = { ...stored, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'office.ensureLoaded') {
-        if (deferEnsureLoaded) {
-          resolveDeferredEnsure = () => {
-            if (p.context.__agyPowertools?.settings?.enabled && p.context.__agyPowertools?.settings?.officePreview === true) {
-              installMockOfficeModule();
-            }
-            p.context.__agyPowertoolsReceive?.(req.id, { ok: true });
-          };
-          return;
-        }
-        installMockOfficeModule();
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, apps: [] });
-      }
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  // 1. Zero office.ensureLoaded calls while officePreview is false, even with an active .xlsx tab
-  assert.equal(hostCalls.some(c => c.method === 'office.ensureLoaded'), false);
-
-  const findTestId = (node, testId) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) return node.map(c => findTestId(c, testId)).find(Boolean) || null;
-    if (typeof node.type === 'function') {
-      return findTestId(node.type({ ...(node.props || {}), children: node.children }), testId);
-    }
-    if (node.props?.['data-testid'] === testId) return node;
-    for (const child of node.children || []) {
-      const hit = Array.isArray(child)
-        ? child.map(c => findTestId(c, testId)).find(Boolean)
-        : findTestId(child, testId);
-      if (hit) return hit;
-    }
-    return null;
-  };
-
-  const contextMenuHandler = p.callbacks.get('contextmenu')[0];
-  const makeLinkTarget = uri => ({
-    closest: sel => String(sel).includes('a[href^="file://"]')
-      ? { getAttribute: attr => attr === 'href' ? uri : null }
-      : null
-  });
-
-  // 2. Context menu omits Office Preview item when officePreview is false
-  renderedTrees.length = 0;
-  contextMenuHandler({
-    clientX: 20, clientY: 30,
-    target: makeLinkTarget('file:///ws/sheet.xlsx'),
-    preventDefault() {}, stopPropagation() {}
-  });
-  assert.equal(findTestId(renderedTrees.at(-1), 'agy-file-office-preview'), null);
-
-  // 3. In-flight ensureLoaded race: turning officePreview off before ensureLoaded resolves must NOT mount/sync/open
-  deferEnsureLoaded = true;
-  await env.change({ officePreview: true });
-  assert.equal(hostCalls.filter(c => c.method === 'office.ensureLoaded').length, 1);
-  assert.ok(timeoutsRecorded.includes(15000));
-
-  for (const [ext, label] of [
-    ['xlsx', '预览表格'],
-    ['csv', '预览表格'],
-    ['tsv', '预览表格'],
-    ['docx', '预览文档'],
-    ['xls', null],
-    ['doc', null]
-  ]) {
-    renderedTrees.length = 0;
-    contextMenuHandler({
-      clientX: 20, clientY: 30,
-      target: makeLinkTarget('file:///ws/report.' + ext),
-      preventDefault() {}, stopPropagation() {}
-    });
-    const menuItem = findTestId(renderedTrees.at(-1), 'agy-file-office-preview');
-    assert.deepEqual(menuItem?.children ?? null, label ? [label] : null, ext);
-  }
-
-  for (const ext of ['xls', 'doc']) {
-    let intercepted = false;
-    const link = { getAttribute: attr => attr === 'href' ? 'file:///ws/report.' + ext : null };
-    for (const handler of p.callbacks.get('click')) {
-      handler({
-        button: 0,
-        target: { closest: sel => sel.includes('[data-testid="agent-response"]') ? link : null },
-        preventDefault() { intercepted = true; },
-        stopPropagation() { intercepted = true; }
-      });
-    }
-    assert.equal(intercepted, false, ext);
-  }
-
-  // Turn officePreview off BEFORE in-flight ensureLoaded resolves (even if module was injected just before toggle)
-  installMockOfficeModule();
-  await env.change({ officePreview: false });
-  assert.ok(officeDisposeCalls >= 1);
-  resolveDeferredEnsure();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeSyncCalls, 0);
-  assert.equal(officeOpenCalls, 0);
-  delete p.context.__agyOfficePreview;
-  delete p.context.__agyLoadOfficeVendor;
-
-  // 4. In-flight ensureLoaded race on dispose(): late response cleans up globals and never mounts
-  resolveDeferredEnsure = null;
-  await env.change({ officePreview: true });
-  assert.equal(typeof resolveDeferredEnsure, 'function');
-  p.context.__agyPowertools.dispose();
-  resolveDeferredEnsure();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeSyncCalls, 0);
-  assert.equal(officeOpenCalls, 0);
-  assert.equal(p.context.__agyOfficePreview, undefined);
-  assert.equal(p.context.__agyLoadOfficeVendor, undefined);
-});
-
 test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, zh-CN headers, and dash for missing samples', () => {
   const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardSrc = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/\bexport\s+/g, '');
@@ -6367,7 +4092,7 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
     platform: 'linux',
     defaults: { enabled: true, language: 'zh-CN' },
     project: { name: 'Agy Powertools', githubUrl: '', subscriptionUrl: '' },
-    options: () => ({ enabled: true, language: lang, overviewRange: 'today' }),
+    options: () => ({ enabled: true, language: lang }),
     dashboard: () => dashboardData,
     state: () => null,
     capabilities: () => ({ models: [] }),
@@ -6375,6 +4100,9 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
     revision: () => 0
   });
 
+  slotIdx = 0;
+  // The overview range is fixed to weeklyQuota by default; pick "today" from the range chips.
+  findById(expand({ type: panels.Overview, props: { dashboard: dashboardData }, children: [] }), 'agy-range-today').props.onClick();
   slotIdx = 0;
   const enTree = expand({ type: panels.Overview, props: { dashboard: dashboardData }, children: [] });
   const enTable = findById(enTree, 'agy-model-statistics');
@@ -6399,209 +4127,6 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
   panels.dispose();
 });
 
-
-test('Office Preview lazy-loads for active Office tabs and follows native clicks without intercepting them', async () => {
-  const hostCalls = [];
-  const openCalls = [];
-  let officeSyncCalls = 0;
-  let env = null;
-  let stored = {
-    enabled: true,
-    fileContextMenu: true,
-    officePreview: false,
-    language: 'en'
-  };
-  let nextTimerId = 1;
-  const activeTimers = new Map();
-  const clearedTimerIds = [];
-  const renderedTrees = [];
-
-  const p = page(true);
-  p.document.body.appendChild = child => p.document.body.append(child);
-  let activeTabContainer = { getAttribute: name => name === 'data-active-tab-id' ? 'file__/ws/index.ts' : null };
-  let tabHostAttrNode = activeTabContainer;
-  const docxTabButton = {
-    className: 'bg-secondary',
-    getAttribute: name => name === 'data-tab-id' ? 'file__/ws/report.docx' : null,
-    closest: sel => String(sel) === '[data-active-tab-id]' ? tabHostAttrNode : null
-  };
-  p.document.querySelector = sel => {
-    if (String(sel) === '[data-active-tab-id]') return activeTabContainer;
-    return null;
-  };
-  p.document.querySelectorAll = sel => {
-    if (String(sel).includes('button[data-tab-id^="file__"]')) return [docxTabButton];
-    return [];
-  };
-  p.context.window = { addEventListener() {}, innerWidth: 1280, innerHeight: 800 };
-  p.context.sshRemote = { kind: 'local' };
-  p.context.setTimeout = (fn, ms) => {
-    const id = nextTimerId++;
-    activeTimers.set(id, { fn, ms });
-    return id;
-  };
-  p.context.clearTimeout = id => {
-    clearedTimerIds.push(id);
-    activeTimers.delete(id);
-  };
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: Symbol('Fragment'),
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useRef: init => ({ current: init }),
-    useEffect: () => {},
-    useLayoutEffect: () => {}
-  };
-  p.context.ReactDOM = {
-    createRoot: () => ({
-      render(tree) { renderedTrees.push(tree); },
-      unmount() {}
-    })
-  };
-  p.context.HC = props => props?.children;
-  p.context.IC = 'IC';
-  p.context.JC = 'JC';
-  p.context.KC = 'KC';
-  p.context.GC = 'GC';
-  p.context.dq = 'dq';
-  p.context.__agyPanels = value => { env = value; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.wrap = tree => tree;
-  p.context.__agyInitialSettings = { ...stored };
-
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    hostCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get' || req.method === 'settings.set') {
-        if (req.method === 'settings.set') stored = { ...stored, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, { ...stored });
-      } else if (req.method === 'office.ensureLoaded') {
-        p.context.__agyLoadOfficeVendor = () => ({});
-        p.context.__agyOfficePreview = {
-          sync() { officeSyncCalls++; return true; },
-          async openNativeTabOrSync(...args) { openCalls.push(args); return true; },
-          isActive() { return officeSyncCalls > 0; },
-          dispose() {}
-        };
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, apps: [] });
-      }
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  const click = (closest, onIntercept = () => {}) => {
-    for (const handler of p.callbacks.get('click')) {
-      handler({ button: 0, target: { closest }, preventDefault: onIntercept, stopPropagation: onIntercept });
-    }
-  };
-  const sourceTab = {
-    textContent: 'index.ts',
-    getAttribute: name => name === 'data-tab-id' ? 'file__/ws/index.ts' : null
-  };
-  const findSourceTab = sel => sel.includes('button[data-tab-id]') ? sourceTab : null;
-  const officeLoads = () => hostCalls.filter(c => c.method === 'office.ensureLoaded').length;
-
-  // The Office button is inactive according to its own tab container.
-  await env.change({ officePreview: true });
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeLoads(), 0);
-  click(findSourceTab);
-  assert.equal([...activeTimers.values()].some(v => v.ms === 40), false);
-  assert.equal(officeLoads(), 0);
-
-  // Hover styling alone is insufficient, with or without classList.
-  activeTabContainer = { getAttribute: name => name === 'data-active-tab-id' ? 'chat' : null };
-  tabHostAttrNode = null;
-  docxTabButton.className = 'hover:bg-secondary';
-  await env.change({ officePreview: true });
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeLoads(), 0);
-
-  docxTabButton.classList = { contains: name => docxTabButton.className.split(' ').includes(name) };
-  await env.change({ officePreview: true });
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeLoads(), 0);
-
-  // An unrelated tab container does not override the button's active marker.
-  docxTabButton.className = 'bg-secondary';
-  await env.change({ officePreview: true });
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(officeLoads(), 1);
-  assert.equal(officeSyncCalls, 1);
-
-  // The context menu forwards a single payload object.
-  const findTestId = (node, testId) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) return node.map(c => findTestId(c, testId)).find(Boolean) || null;
-    if (typeof node.type === 'function') return findTestId(node.type({ ...(node.props || {}), children: node.children }), testId);
-    if (node.props?.['data-testid'] === testId) return node;
-    for (const child of node.children || []) {
-      const hit = Array.isArray(child) ? child.map(c => findTestId(c, testId)).find(Boolean) : findTestId(child, testId);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const sourceLink = { getAttribute: attr => attr === 'href' ? 'file:///ws/report.docx' : null };
-  renderedTrees.length = 0;
-  p.callbacks.get('contextmenu')[0]({
-    clientX: 12, clientY: 16,
-    target: { closest: sel => String(sel).includes('a[href^="file://"]') ? sourceLink : null },
-    preventDefault() {}, stopPropagation() {}
-  });
-  const previewBtn = findTestId(renderedTrees.at(-1), 'agy-file-office-preview');
-  assert.ok(previewBtn);
-  previewBtn.props.onClick();
-  await new Promise(r => setImmediate(r));
-  assert.equal(openCalls.length, 1);
-  assert.equal(openCalls[0].length, 1);
-  assert.equal(openCalls[0][0].uri, 'file:///ws/report.docx');
-  assert.equal(openCalls[0][0].source, sourceLink);
-  assert.equal(typeof openCalls[0][0].request, 'function');
-
-  // Let the native chat link open its tab and sync after the renderer updates.
-  officeSyncCalls = 0;
-  for (const [id, entry] of [...activeTimers.entries()]) {
-    if (entry.ms === 40 || entry.ms === 60 || entry.ms === 200) activeTimers.delete(id);
-  }
-  const xlsxLink = { getAttribute: attr => attr === 'href' ? 'file:///ws/sheet.xlsx' : null };
-  const findChatLink = sel => sel.includes('[data-testid="agent-response"]') ? xlsxLink : null;
-  for (const rootSelector of ['[data-agy-ext-root]', '[data-agy-powertools-root]']) {
-    click(sel => sel.includes(rootSelector) ? {} : findChatLink(sel));
-    assert.equal([...activeTimers.values()].some(v => v.ms === 60), false);
-  }
-  let intercepted = false;
-  click(findChatLink, () => { intercepted = true; });
-  assert.equal(intercepted, false);
-  const syncTimerEntry = [...activeTimers.entries()].find(([, v]) => v.ms === 60);
-  assert.ok(syncTimerEntry);
-  activeTimers.delete(syncTimerEntry[0]);
-  syncTimerEntry[1].fn();
-  assert.equal(officeSyncCalls, 1);
-  const followupEntry = [...activeTimers.entries()].find(([, v]) => v.ms === 200);
-  assert.ok(followupEntry);
-  activeTimers.delete(followupEntry[0]);
-  followupEntry[1].fn();
-  assert.equal(officeSyncCalls, 2);
-
-  // Switching away from Office syncs a loaded preview, and disposal cancels the followup.
-  click(findSourceTab);
-  const tabSyncEntry = [...activeTimers.entries()].find(([, v]) => v.ms === 40);
-  assert.ok(tabSyncEntry);
-  activeTimers.delete(tabSyncEntry[0]);
-  tabSyncEntry[1].fn();
-  assert.equal(officeSyncCalls, 3);
-  const pendingFollowup = [...activeTimers.entries()].find(([, v]) => v.ms === 200);
-  assert.ok(pendingFollowup);
-  p.context.__agyPowertools.dispose();
-  assert.ok(clearedTimerIds.includes(pendingFollowup[0]));
-});
 
 test('SessionStatsDetails excludes aux compaction requests from sparkline, aligns window avg, and formats sub-second TTFT', async () => {
   const p = page(true);
@@ -7355,224 +4880,6 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(partialTtftTip, 'P90 900ms | 均值 420ms');
   assert.equal(/NaN|null|undefined/.test(partialTtftTip), false);
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-dist').length, 0);
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('Issue #285: ComposerQuotaDetails renders weekly linear-pace tick mark and compact pace rows across active, early (<6h), final-day, untouched, and 5h buckets', async () => {
-  const { weeklyPaceSummary } = await import('../lib/quota.mjs');
-  const DAY = 86_400_000;
-  const HOUR = 3_600_000;
-  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/;
-
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-285';
-  p.context.__agyQuota = { weeklyPaceSummary };
-  let ringTree = null;
-  const makeBox = extra => ({
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    nextSibling: null,
-    parentElement: null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    insertBefore(node) { node.isConnected = true; this.children.push(node); },
-    remove() { this.isConnected = false; },
-    ...extra
-  });
-  const card = makeBox({ cid: 'conv-285' });
-  const flexRow = makeBox({});
-  const model = makeBox({
-    textContent: 'Gemini 4 Pro',
-    parentElement: flexRow,
-    closest: sel => sel === '.surface-composer-card' ? card : null
-  });
-  card.querySelector = sel => sel === '[data-testid="model-selector-trigger"]' ? model : null;
-  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [model] : [];
-  p.context.getComputedStyle = () => ({ display: 'flex' });
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: fn => { fn(); },
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.HC = ({ children }) => children;
-  p.context.IC = ({ children }) => children;
-  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
-  p.context.KC = ({ children }) => children;
-  p.context.Uy = 'button';
-  p.context.dq = 'icon';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.composerCascadeId = el => el?.cid || '';
-  const now = Date.now();
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [
-          {
-            displayName: 'Gemini Models',
-            buckets: [
-              { bucketId: 'g-5h', window: '5h', remainingFraction: 0.88, resetTimeMs: now + 2 * HOUR },
-              { bucketId: 'g-wk-surplus', window: 'weekly', remainingFraction: 0.42, resetTimeMs: now + 2 * DAY }
-            ]
-          },
-          {
-            displayName: 'Claude / GPT',
-            buckets: [
-              { bucketId: 'c-wk-fast', window: 'weekly', remainingFraction: 0.30, resetTimeMs: now + 5 * DAY }
-            ]
-          },
-          {
-            displayName: 'Argon',
-            buckets: [
-              { bucketId: 'a-wk-final', window: 'weekly', remainingFraction: 0.18, resetTimeMs: now + 12 * HOUR }
-            ]
-          },
-          {
-            displayName: 'Early Group',
-            buckets: [
-              { bucketId: 'e-wk-early', window: 'weekly', remainingFraction: 0.95, resetTimeMs: now + 7 * DAY - 2 * HOUR }
-            ]
-          },
-          {
-            displayName: 'Untouched Group',
-            buckets: [
-              { bucketId: 'u-wk-100', window: 'weekly', remainingFraction: 1.0, resetTimeMs: now + 6 * DAY }
-            ]
-          },
-          {
-            displayName: 'Exhausted Group',
-            buckets: [
-              { bucketId: 'z-wk-zero', window: 'weekly', remainingFraction: 0, resetTimeMs: now + DAY + 4 * HOUR }
-            ]
-          }
-        ]
-      }
-    })
-  });
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'ring') ringTree = tree; },
-        unmount() {}
-      };
-    }
-  };
-  let envRef = null;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => { envRef = env; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  let settings = { enabled: true, language: 'zh-CN', composerQuota: true, composerQuotaWindow: 'auto', contextRing: false, speedStats: false };
-  p.context.__agyInitialSettings = { ...settings };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { ...settings });
-      else if (req.method === 'settings.set') { settings = { ...settings, ...req.settings }; p.context.__agyPowertoolsReceive(req.id, { ...settings }); }
-      else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-285', contextWindow: { usedPercent: 10, usedTokens: 1000, maxTokens: 10000, categories: [] }, telemetry: {}, turns: [], requests: [] });
-      else p.context.__agyPowertoolsReceive(req.id, {});
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 40));
-
-  const renderTree = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderTree);
-    if (typeof node.type === 'function') return renderTree(node.type({ ...node.props, children: node.children }));
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderTree) };
-  };
-  const findAll = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const x of node) findAll(x, pred, out); return out; }
-    if (pred(node)) out.push(node);
-    findAll(node.children, pred, out);
-    return out;
-  };
-  const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
-  const collectText = node => {
-    if (node == null || typeof node === 'boolean') return '';
-    if (typeof node === 'string' || typeof node === 'number') return String(node);
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    return collectText(node.children);
-  };
-  const collectTips = (node, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const x of node) collectTips(x, out); return out; }
-    if (typeof node.props?.['data-pt-tip'] === 'string') out.push(node.props['data-pt-tip']);
-    collectTips(node.children, out);
-    return out;
-  };
-
-  let pop = findById(renderTree(ringTree), 'agy-composer-quota-popover');
-  assert.ok(pop);
-
-  // 1. 5H bucket has zero tick mark and zero pace rows
-  const g5h = findById(pop, 'agy-composer-quota-bucket-0-5h');
-  assert.equal(findAll(g5h, n => n.props?.['data-testid'] === 'agy-quota-pace-tick').length, 0);
-  assert.equal(findAll(g5h, n => String(n.props?.['data-testid'] || '').includes('pace')).length, 0);
-
-  // 2. Group 0 Weekly (Surplus: 2d left, 42% remaining -> expected ~29%, +13% surplus, 21%/day, lasts until reset)
-  const gWk = findById(pop, 'agy-composer-quota-bucket-0-weekly');
-  const tick0 = findAll(gWk, n => n.props?.['data-testid'] === 'agy-quota-pace-tick')[0];
-  assert.ok(tick0);
-  assert.equal(tick0.props.style.left, '28.57%');
-  assert.equal(tick0.props.style.width, 1.5);
-  assert.equal(tick0.props.style.background, 'color-mix(in srgb, var(--foreground) 55%, transparent)');
-  assert.equal(tick0.props['data-pt-tip'], '7 天匀速参考剩余 29%');
-  const row1_0 = findById(gWk, 'agy-composer-quota-pace-row1-0');
-  const status0 = findById(gWk, 'agy-composer-quota-pace-status-0');
-  const row2_0 = findById(gWk, 'agy-composer-quota-pace-row2-0');
-  assert.equal(row1_0.props['data-pace-status'], 'surplus');
-  assert.ok(collectText(row1_0).includes('第 6 / 7 天'));
-  assert.equal(collectText(status0), '结余 +13%');
-  assert.equal(status0.props.style.color, 'var(--success)');
-  assert.ok(collectText(row2_0).includes('后续日均 21%/天'));
-  assert.ok(collectText(row2_0).includes('预计可撑至重置'));
-
-  // 3. Group 1 Weekly (Fast: 5d left, 30% remaining -> expected ~71%, 41% ahead in warning, 6%/day, est 0.9d)
-  const cWk = findById(pop, 'agy-composer-quota-bucket-1-weekly');
-  const status1 = findById(cWk, 'agy-composer-quota-pace-status-1');
-  const row2_1 = findById(cWk, 'agy-composer-quota-pace-row2-1');
-  assert.equal(collectText(status1), '超前 41%');
-  assert.equal(status1.props.style.color, 'var(--warning)');
-  assert.ok(collectText(row2_1).includes('后续日均 6%/天'));
-  assert.ok(collectText(row2_1).includes('预计可撑 0.9 天'));
-
-  // 4. Group 2 Weekly (Final day: 12h left, 18% remaining -> Final day label, never >100%/day)
-  const aWk = findById(pop, 'agy-composer-quota-bucket-2-weekly');
-  const row2_2 = findById(aWk, 'agy-composer-quota-pace-row2-2');
-  assert.ok(collectText(row2_2).includes('最后一天剩余 18%'));
-  assert.ok(collectText(row2_2).includes('预计可撑至重置'));
-
-  // 5. Group 3 Early (<6h: 2h elapsed, 95% left -> tick clamped to 98%, Row 1 shown with '周期刚开始', Row 2 omitted)
-  const eWk = findById(pop, 'agy-composer-quota-bucket-3-weekly');
-  const tick3 = findAll(eWk, n => n.props?.['data-testid'] === 'agy-quota-pace-tick')[0];
-  assert.ok(tick3);
-  assert.equal(tick3.props.style.left, '98%');
-  const row1_3 = findById(eWk, 'agy-composer-quota-pace-row1-3');
-  assert.equal(row1_3.props['data-pace-status'], 'early');
-  assert.ok(collectText(row1_3).includes('第 1 / 7 天'));
-  assert.ok(collectText(row1_3).includes('周期刚开始'));
-  assert.equal(findById(eWk, 'agy-composer-quota-pace-row2-3'), null, 'Early (<6h) weekly bucket must omit Row 2');
-
-  // 6. Group 4 Untouched 100% weekly -> zero tick mark and zero pace rows
-  const uWk = findById(pop, 'agy-composer-quota-bucket-4-weekly');
-  assert.equal(findAll(uWk, n => n.props?.['data-testid'] === 'agy-quota-pace-tick').length, 0);
-  assert.equal(findById(uWk, 'agy-composer-quota-pace-4'), null);
-
-  // 7. Group 5 Exhausted 0% weekly -> keeps right-side projection text ('预计可撑 0.0 天') so Row 2 is balanced
-  const zWk = findById(pop, 'agy-composer-quota-bucket-5-weekly');
-  const row2_5 = findById(zWk, 'agy-composer-quota-pace-row2-5');
-  assert.ok(row2_5);
-  assert.ok(collectText(row2_5).includes('后续日均 0%/天'));
-  assert.ok(collectText(row2_5).includes('预计可撑 0.0 天'));
-
-  // 8. Zero forbidden middle dots across all rendered text and tooltips
-  assert.equal(forbiddenDot.test(collectText(pop)), false);
-  for (const tip of collectTips(pop)) assert.equal(forbiddenDot.test(tip), false, `Forbidden dot in tooltip: ${tip}`);
 
   p.context.__agyPowertools.dispose();
 });
@@ -8679,7 +5986,7 @@ test('Boundary isolates non-page errors from status.healthy and recovers page er
   p.context.__agyPowertools.dispose();
 });
 
-test('Completion lazy-loads turn.toolDetails only when expanded and SpeedStats honors compacted requestSummary, requestIndex, and cacheHit fields', async () => {
+test('SpeedStats honors compacted requestSummary, requestIndex, and cacheHit fields', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-lazy-ui';
   const mounted = new Map();
@@ -8770,8 +6077,7 @@ test('Completion lazy-loads turn.toolDetails only when expanded and SpeedStats h
     return [];
   };
 
-  let curSettings = { enabled: true, timing: true, toolDetails: true, speedStats: true, contextRing: true, language: 'zh-CN' };
-  const toolDetailsCalls = [];
+  let curSettings = { enabled: true, speedStats: true, contextRing: true };
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     if (req.method === 'settings.get') {
@@ -8794,141 +6100,11 @@ test('Completion lazy-loads turn.toolDetails only when expanded and SpeedStats h
         modelBreakdown: [],
         errors: []
       }));
-    } else if (req.method === 'turn.toolDetails') {
-      toolDetailsCalls.push(req);
-      if (toolDetailsCalls.length === 1) {
-        queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, { error: '临时断连' }));
-        return;
-      }
-      if (toolDetailsCalls.length === 2) {
-        queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, { ok: true, conversationId: req.conversationId, stepIndexStart: req.stepIndexStart, toolCount: 0, toolGroups: [] }));
-        return;
-      }
-      queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, {
-        ok: true,
-        conversationId: req.conversationId,
-        stepIndexStart: req.stepIndexStart,
-        toolCount: 3,
-        toolGroups: [{ groupKey: 'commands', groupLabel: '命令', items: [{ id: `step-11-tool-${toolDetailsCalls.length}`, itemLabel: 'Run test', detailTitle: 'npm test', outputPreview: `passed-${toolDetailsCalls.length}` }] }]
-      }));
     }
   };
 
   vm.runInContext(source, p.context);
   await new Promise(r => setTimeout(r, 20));
-
-  const completionEl = [...roots.values()].find(el => el?.type?.name === 'Completion');
-  assert.ok(completionEl, 'Completion should mount');
-  const findNode = (n, pred) => {
-    if (!n || typeof n !== 'object') return null;
-    if (pred(n)) return n;
-    for (const c of (n.children || [])) {
-      const hit = findNode(c, pred);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const flushEffects = () => {
-    for (const bucket of mounted.values()) {
-      for (const item of bucket.pendingEffects.splice(0)) {
-        const prev = bucket.effects[item.idx];
-        if (typeof prev?.cleanup === 'function') prev.cleanup();
-        const cleanup = item.fn();
-        bucket.effects[item.idx] = { deps: item.deps, cleanup };
-      }
-    }
-  };
-
-  const treeCollapsed = evalTree(completionEl, 'comp');
-  flushEffects();
-  assert.equal(toolDetailsCalls.length, 0, 'Collapsed Completion must not fetch turn.toolDetails');
-  const k0Collapsed = findNode(treeCollapsed, n => n.type === 'disclosure');
-  assert.equal(k0Collapsed?.props?.['data-expanded'], 'false');
-
-  // Click expands k0 and immediately shows loading state on the first frame (no empty agy-tool-details flash)
-  const wrapper = findNode(treeCollapsed, n => typeof n.props?.onClickCapture === 'function');
-  assert.ok(wrapper, 'Completion toggle should expose onClickCapture lazy loader');
-  wrapper.props.onClickCapture();
-  k0Collapsed.props.onToggle();
-
-  const treeFirstExpandFrame = evalTree(completionEl, 'comp');
-  assert.ok(findNode(treeFirstExpandFrame, n => n.props?.['data-testid'] === 'agy-tool-details-loading'), 'First expanded frame must render loading state before effect runs');
-  assert.equal(findNode(treeFirstExpandFrame, n => n.props?.['data-testid'] === 'agy-tool-details'), null);
-
-  // 1st attempt fails transiently and renders retry button
-  flushEffects();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(toolDetailsCalls.length, 1);
-  assert.equal(toolDetailsCalls[0].conversationId, 'conv-lazy-ui');
-  assert.equal(toolDetailsCalls[0].stepIndexStart, 10);
-
-  const treeError = evalTree(completionEl, 'comp');
-  flushEffects();
-  assert.equal(toolDetailsCalls.length, 1, 'Re-rendering error state with unchanged deps must not re-fire effect');
-  const retryBtn1 = findNode(treeError, n => n.props?.['data-testid'] === 'agy-tool-details-retry');
-  assert.ok(retryBtn1, 'Failed ToolDetails load must expose a retry button');
-  retryBtn1.props.onClick({ stopPropagation() {} });
-
-  // 2nd attempt returns transient empty [] when toolCallCount > 0 -> must still expose retry instead of dead-end empty div
-  evalTree(completionEl, 'comp');
-  flushEffects();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(toolDetailsCalls.length, 2);
-
-  const treeTransientEmpty = evalTree(completionEl, 'comp');
-  const retryBtn2 = findNode(treeTransientEmpty, n => n.props?.['data-testid'] === 'agy-tool-details-retry');
-  assert.ok(retryBtn2, 'Transient empty toolGroups when toolCallCount > 0 must expose retry');
-  retryBtn2.props.onClick({ stopPropagation() {} });
-
-  // 3rd attempt succeeds and renders loaded tool groups
-  evalTree(completionEl, 'comp');
-  flushEffects();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(toolDetailsCalls.length, 3);
-
-  const treeLoaded = evalTree(completionEl, 'comp');
-  const detailsEl = findNode(treeLoaded, n => n.props?.['data-testid'] === 'agy-tool-details');
-  assert.ok(detailsEl, 'ToolDetails should render loaded tool groups after retry');
-  assert.ok(JSON.stringify(detailsEl).includes('passed-3'));
-
-  // Same turn updating stepIndexEnd / toolCallCount while expanded must stay expanded and refresh details
-  const updatedSameTurnEl = {
-    ...completionEl,
-    props: {
-      ...completionEl.props,
-      turn: { ...completionEl.props.turn, stepIndexEnd: 15, toolCallCount: 4 }
-    }
-  };
-  const treeSameTurnUpdating = evalTree(updatedSameTurnEl, 'comp');
-  assert.equal(findNode(treeSameTurnUpdating, n => n.type === 'disclosure')?.props?.['data-expanded'], 'true');
-  flushEffects();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(toolDetailsCalls.length, 4, 'Updated toolCallCount on an already-expanded turn must refresh details');
-  const treeSameTurnLoaded = evalTree(updatedSameTurnEl, 'comp');
-  assert.ok(JSON.stringify(treeSameTurnLoaded).includes('passed-4'));
-
-  // Virtualized DOM reuse for a different turn must reset both k0 expanded state (via key) and loadRequested
-  const recycledEl = {
-    ...completionEl,
-    props: {
-      ...completionEl.props,
-      turn: { turnNumber: 2, stepIndexStart: 20, stepIndexEnd: 24, status: 'complete', durationMs: 3000, completedAtIso: '2026-12-06T10:01:00Z', toolCallCount: 2 }
-    }
-  };
-  const treeRecycled = evalTree(recycledEl, 'comp');
-  flushEffects();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(toolDetailsCalls.length, 4, 'Recycled Completion for another turn must not auto-fetch while collapsed');
-  assert.equal(findNode(treeRecycled, n => n.type === 'disclosure')?.props?.['data-expanded'], 'false', 'k0 must reset to collapsed when turn identity key changes');
-  assert.equal(findNode(treeRecycled, n => n.props?.['data-testid'] === 'agy-tool-details'), null);
-
-  // Toggling toolDetails off in settings must invalidate responseDoneCache fastKey and replace toggle with plain completion-time
-  assert.equal(typeof panelEnv?.change, 'function');
-  await panelEnv.change({ toolDetails: false });
-  const completionAfterToggle = [...roots.values()].find(el => el?.type?.name === 'Completion');
-  const treeToggleOff = evalTree(completionAfterToggle, 'comp-off');
-  assert.equal(findNode(treeToggleOff, n => n.type === 'disclosure'), null, 'Disabling toolDetails must unmount disclosure toggle even for responseDoneCache-cached turns');
-  assert.ok(findNode(treeToggleOff, n => n.props?.['data-testid'] === 'agy-completion-time'));
 
   const entryEl = [...roots.values()].find(el => el?.type?.name === 'NativeEntry');
   assert.ok(entryEl, 'NativeEntry should mount');
@@ -9075,276 +6251,6 @@ test('Issue #434: sidebar nav coexists with sibling third-party plugin at anchor
   p2.context.__agyPowertools.dispose();
 });
 
-test('Issue #427: reveal prefers electronNative.revealInFilePicker on local windows, guards SSH, and falls back on error', async () => {
-  const flush = async () => {
-    await new Promise(r => setImmediate(r));
-    await new Promise(r => setImmediate(r));
-  };
-  const p = page(true);
-  const hostCalls = [];
-  const nativeReveals = [];
-  const nativeExternals = [];
-  const windowOpens = [];
-  const toasts = [];
-  const renderedRoots = [];
-  let revealImpl = async uri => { nativeReveals.push(uri); };
-  let openExternalImpl = async url => { nativeExternals.push(url); };
-  let revealUriReply = req => ({ ok: true, path: 'C:\\Work\\demo.txt', uri: req.uri });
-  let env = null;
-  let officeCtx = null;
-
-  const makeEl = () => {
-    const listeners = new Map();
-    const el = {
-      dataset: {},
-      children: [],
-      style: {},
-      isConnected: true,
-      textContent: '',
-      append(...items) {
-        for (const item of items) {
-          if (item && typeof item === 'object') { item.isConnected = true; this.children.push(item); }
-        }
-      },
-      appendChild(child) { child.isConnected = true; this.children.push(child); return child; },
-      setAttribute() {},
-      removeAttribute() {},
-      addEventListener(type, fn) { listeners.set(type, fn); },
-      removeEventListener() {},
-      click() { listeners.get('click')?.(); },
-      remove() { this.isConnected = false; }
-    };
-    return el;
-  };
-  p.document.createElement = () => makeEl();
-  p.document.body = makeEl();
-  p.document.head = makeEl();
-  const sidebarNav = {
-    isConnected: true,
-    insertBefore(node) { node.isConnected = true; }
-  };
-  p.document.querySelector = sel => (sel === '[data-testid="sidebar-navigation-items"]' ? sidebarNav : null);
-  p.context.um = () => payload => { toasts.push(payload); };
-  p.context.window = {
-    innerWidth: 1280,
-    innerHeight: 800,
-    open: (url, target, features) => { windowOpens.push({ url, target, features }); },
-    addEventListener() {},
-    removeEventListener() {}
-  };
-  p.context.electronNative = {
-    revealInFilePicker: uri => revealImpl(uri),
-    openExternal: url => openExternalImpl(url)
-  };
-  p.context.__agyPlatform = 'win32';
-  p.context.__agyInitialSettings = { enabled: true, fileContextMenu: true, officePreview: true, language: 'en' };
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-    Fragment: 'fragment',
-    useState: init => {
-      const val = typeof init === 'function' ? init() : init;
-      return [val, () => {}];
-    },
-    useEffect: fn => { try { fn(); } catch {} },
-    useLayoutEffect: fn => { try { fn(); } catch {} },
-    useRef: init => ({ current: init }),
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.ReactDOM = {
-    createRoot: host => ({
-      render(tree) {
-        renderedRoots.push({ host, tree });
-        if (tree && typeof tree.type === 'function' && host.dataset?.agyPowertoolsRoot === 'management') {
-          try { tree.type({ ...(tree.props || {}), children: tree.children }); } catch {}
-        }
-      },
-      unmount() {}
-    })
-  };
-  p.context.HC = props => ({ type: 'HC', props, children: props.children });
-  p.context.IC = props => ({ type: 'IC', props, children: props.children });
-  p.context.JC = props => ({ type: 'JC', props, children: props.children });
-  p.context.KC = props => ({ type: 'KC', props, children: props.children });
-  p.context.GC = props => ({ type: 'GC', props, children: props.children });
-  p.context.dq = props => ({ type: 'dq', props, children: [] });
-  p.context.__agyNativeAdapter = {
-    wrap: el => el,
-    installPage: () => true,
-    capabilities: () => ({}),
-    dispose() {}
-  };
-  p.context.__agyPanels = e => {
-    env = e;
-    return {
-      Page: () => null,
-      Sidebar: () => null,
-      notify: payload => { toasts.push(payload); },
-      dispose() {}
-    };
-  };
-  p.context.__agyOfficePreview = {
-    sync(ctx) { officeCtx = ctx; return true; },
-    openNativeTabOrSync(ctx) { officeCtx = ctx; return true; },
-    dispose() {}
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    hostCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'file.revealUri') {
-        p.context.__agyPowertoolsReceive?.(req.id, revealUriReply(req));
-      } else if (req.method === 'file.reveal') {
-        p.context.__agyPowertoolsReceive?.(req.id, { ok: true, path: 'C:\\Work\\demo.txt' });
-      } else if (req.method === 'file.openWithList') {
-        p.context.__agyPowertoolsReceive?.(req.id, { ok: true, apps: [{ id: 'explorer', label: 'File Explorer', kind: 'system', icon: 'explorer' }] });
-      } else if (req.method === 'launcher.windowsDirectStatus') {
-        p.context.__agyPowertoolsReceive?.(req.id, { supported: true, installed: true, shortcutPath: 'C:\\Desktop\\Antigravity.lnk' });
-      } else if (req.method === 'launcher.windowsDirectReveal') {
-        p.context.__agyPowertoolsReceive?.(req.id, { ok: true, revealed: true });
-      } else if (req.method === 'update.autoCheck') {
-        p.context.__agyPowertoolsReceive?.(req.id, {
-          status: 'available',
-          version: '2.99.0',
-          canInstall: false,
-          releaseUrl: 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.99.0'
-        });
-      } else {
-        p.context.__agyPowertoolsReceive?.(req.id, { enabled: true, fileContextMenu: true, officePreview: true, language: 'en' });
-      }
-    });
-  };
-  vm.runInContext(source, p.context);
-  await flush();
-
-  const expand = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(expand);
-    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
-    return { ...node, children: (node.children || []).map(expand) };
-  };
-  const walk = (node, acc = []) => {
-    if (!node || typeof node !== 'object') return acc;
-    if (Array.isArray(node)) { node.forEach(n => walk(n, acc)); return acc; }
-    acc.push(node);
-    if (node.children) walk(node.children, acc);
-    if (node.props?.children) walk(node.props.children, acc);
-    return acc;
-  };
-  const openFileMenu = uri => {
-    const fileNode = {
-      getAttribute: attr => (attr === 'data-uri' ? uri : null),
-      closest: sel => (sel && sel.includes('data-uri') ? fileNode : null)
-    };
-    for (const fn of p.callbacks.get('contextmenu') || []) {
-      fn({ target: fileNode, clientX: 40, clientY: 60, preventDefault() {}, stopPropagation() {} });
-    }
-    return walk(expand(renderedRoots[renderedRoots.length - 1].tree));
-  };
-
-  // 1. Local file context menu reveal prefers file.revealUri -> electronNative.revealInFilePicker (no file.reveal)
-  const menu1 = openFileMenu('file:///C:/Work/demo.txt');
-  const openFolderBtn1 = menu1.find(n => n.props?.['data-testid'] === 'agy-file-open-folder');
-  assert.ok(openFolderBtn1);
-  openFolderBtn1.props.onClick();
-  await flush();
-  assert.deepEqual(nativeReveals, ['file:///C:/Work/demo.txt']);
-  assert.equal(hostCalls.some(c => c.method === 'file.reveal'), false, 'must not spawn host file.reveal when electronNative succeeds');
-
-  // 1b. Open With -> File Explorer (app.id === 'explorer') also uses file.revealUri -> revealInFilePicker without file.openWith
-  const origUseState = p.context.React.useState;
-  const openWithApps = [{ id: 'explorer', label: 'File Explorer', kind: 'system', icon: 'explorer' }];
-  let stateSlot = 0;
-  p.context.React.useState = init => {
-    const idx = stateSlot++;
-    if (idx === 1) return [true, () => {}];
-    if (idx === 2) return [{ left: 100, top: 60 }, () => {}];
-    if (idx === 3) return [openWithApps, () => {}];
-    return origUseState(init);
-  };
-  const menu1b = openFileMenu('file:///C:/Work/explorer-target.txt');
-  p.context.React.useState = origUseState;
-  const explorerBtn = menu1b.find(n => n.props?.['data-testid'] === 'agy-file-open-with-explorer');
-  assert.ok(explorerBtn, 'Open With explorer button should render');
-  explorerBtn.props.onClick();
-  await flush();
-  assert.equal(nativeReveals[nativeReveals.length - 1], 'file:///C:/Work/explorer-target.txt');
-  assert.equal(hostCalls.some(c => c.method === 'file.openWith'), false, 'Open With explorer must not spawn host file.openWith when electronNative succeeds');
-
-  // 2. When electronNative.revealInFilePicker throws, falls back to host file.reveal
-  revealImpl = async () => { throw new Error('ipc failed'); };
-  const menu2 = openFileMenu('file:///C:/Work/demo.txt');
-  menu2.find(n => n.props?.['data-testid'] === 'agy-file-open-folder').props.onClick();
-  await flush();
-  assert.equal(hostCalls.filter(c => c.method === 'file.reveal').length, 1, 'must fall back to host file.reveal when revealInFilePicker throws');
-
-  // 3. When host file.revealUri rejects (missing file), propagates error without calling revealInFilePicker or file.reveal
-  revealImpl = async uri => { nativeReveals.push(uri); };
-  revealUriReply = () => ({ error: '文件或文件夹不存在' });
-  const revealsBeforeMissing = nativeReveals.length;
-  const hostRevealsBeforeMissing = hostCalls.filter(c => c.method === 'file.reveal').length;
-  const menu3 = openFileMenu('file:///C:/Work/missing.txt');
-  menu3.find(n => n.props?.['data-testid'] === 'agy-file-open-folder').props.onClick();
-  await flush();
-  assert.equal(nativeReveals.length, revealsBeforeMissing);
-  assert.equal(hostCalls.filter(c => c.method === 'file.reveal').length, hostRevealsBeforeMissing);
-  assert.ok(toasts.some(t => t.tag === 'agy-file-action-error' && /文件或文件夹不存在/.test(t.message)));
-
-  // 4. SSH window skips electronNative.revealInFilePicker no-op and delegates directly to host file.reveal
-  revealUriReply = req => ({ ok: true, path: 'C:\\Work\\demo.txt', uri: req.uri });
-  p.context.sshRemote = { kind: 'ssh' };
-  const revealsBeforeSsh = nativeReveals.length;
-  const revealUriCountBeforeSsh = hostCalls.filter(c => c.method === 'file.revealUri').length;
-  const menu4 = openFileMenu('file:///remote/demo.txt');
-  menu4.find(n => n.props?.['data-testid'] === 'agy-file-open-folder').props.onClick();
-  await flush();
-  assert.equal(nativeReveals.length, revealsBeforeSsh, 'SSH window must never invoke electronNative.revealInFilePicker no-op');
-  assert.equal(hostCalls.filter(c => c.method === 'file.revealUri').length, revealUriCountBeforeSsh);
-  assert.equal(hostCalls.filter(c => c.method === 'file.reveal').length, hostRevealsBeforeMissing + 1);
-  delete p.context.sshRemote;
-
-  // 6. Office preview receives revealFile wired to revealLocalUriViaNative
-  assert.equal(typeof officeCtx?.revealFile, 'function');
-  await officeCtx.revealFile('file:///C:/Work/report.xlsx');
-  assert.equal(nativeReveals[nativeReveals.length - 1], 'file:///C:/Work/report.xlsx');
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('Issue #447: composerHideVoiceButton toggles data-agy-hide-voice root attribute, injects safe CSS, and cleans up on dispose', async () => {
-  const p = page(true);
-  const settings = { enabled: true, composerHideVoiceButton: false };
-  p.context.__agyInitialSettings = settings;
-  let change;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => { change = env.change; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.__agyPowertoolsHost = raw => {
-    const { id, method, settings: patch } = JSON.parse(raw);
-    if (method === 'settings.set') Object.assign(settings, patch);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(id, { ...settings }));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setImmediate(resolve));
-
-  const styleNode = p.nodes.find(n => 'agyDensityStyle' in (n.dataset || {}));
-  assert.match(styleNode?.textContent || '', /html\[data-agy-hide-voice\]/);
-  assert.match(styleNode?.textContent || '', /\[data-testid="voice-live-pill"\]/);
-  assert.match(styleNode?.textContent || '', /:not\(\.bg-red-600\)/);
-  assert.match(styleNode?.textContent || '', /:not\(:has\(\[data-testid="voice-end-button"\]\)\)/);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), false);
-
-  await change({ composerHideVoiceButton: true });
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), true);
-
-  await change({ enabled: false });
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), false);
-
-  await change({ enabled: true });
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), true);
-
-  p.context.__agyPowertools.dispose();
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), false);
-});
-
 test('Issue #470: toggling localizeHostUi updates localizer without changing Powertools language', async () => {
   const p = page(true);
   const settings = { enabled: true, language: 'zh-CN', localizeHostUi: true };
@@ -9387,159 +6293,6 @@ test('Issue #470: toggling localizeHostUi updates localizer without changing Pow
   assert.equal(env.options().localizeHostUi, true);
   assert.equal(p.context.__agyLocalization.language, 'zh-CN');
   assert.deepEqual(applyCalls.at(-1), { lang: 'zh-CN', persist: true });
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('Issue #470: native Worked for button respects localizeHostUi on cold boot and live toggle while Completion tooltip stays in Powertools language', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-worked-470';
-  const settings = {
-    enabled: true,
-    language: 'zh-CN',
-    localizeHostUi: false,
-    timing: true,
-    contextRing: false,
-    progress: false,
-    responseBranch: false,
-    turnMeta: false,
-    messageEdit: false
-  };
-  p.context.__agyInitialSettings = { ...settings };
-  const makeBox = (extra = {}) => {
-    const attrs = new Map();
-    const box = {
-      tagName: 'DIV',
-      nodeType: 1,
-      isConnected: true,
-      dataset: {},
-      style: {},
-      children: [],
-      textContent: '',
-      className: '',
-      get firstChild() { return this.children[0] || null; },
-      setAttribute(k, v) { attrs.set(k, String(v)); },
-      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-      hasAttribute(k) { return attrs.has(k); },
-      removeAttribute(k) { attrs.delete(k); },
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      insertBefore(node, before) {
-        node.parentElement = this;
-        node.isConnected = true;
-        node.remove = () => {
-          const i = this.children.indexOf(node);
-          if (i >= 0) this.children.splice(i, 1);
-          node.isConnected = false;
-        };
-        const idx = before ? this.children.indexOf(before) : -1;
-        if (idx >= 0) this.children.splice(idx, 0, node);
-        else this.children.push(node);
-        return node;
-      },
-      ...extra
-    };
-    return box;
-  };
-  const labelSpan = makeBox({ textContent: 'Worked for 8m 28s' });
-  const updateSpan = makeBox({ textContent: '4 updates' });
-  const trigger = makeBox({
-    textContent: 'Worked for 8m 28s 4 updates',
-    querySelectorAll: sel => sel === 'span' ? [labelSpan, updateSpan] : []
-  });
-  const response = makeBox({
-    id: 'resp-worked-1',
-    turnIdx: 0,
-    querySelector: sel => sel === '[data-testid="worked-for-collapsible"]' ? trigger : null,
-    querySelectorAll: () => []
-  });
-  trigger.closest = sel => sel === '[data-testid="agent-response"]' ? response : null;
-  labelSpan.closest = sel => sel === '[data-testid="agent-response"]' ? response : null;
-  updateSpan.closest = sel => sel === '[data-testid="agent-response"]' ? response : null;
-  p.document.querySelectorAll = sel => sel === '[data-testid="agent-response"]' ? [response] : [];
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.fiber = el => (
-    typeof el?.turnIdx === 'number'
-      ? { memoizedProps: { container: { steps: [{ step: { case: 'userInput' }, metadata: { stepIndex: el.turnIdx * 10 } }] } }, return: null }
-      : null
-  );
-  p.context.HU = m => m?.stepIndex;
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useState: init => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: fn => { fn(); },
-    useSyncExternalStore: (_, getSnap) => getSnap()
-  };
-  p.context.HC = ({ children }) => children;
-  p.context.IC = ({ children }) => children;
-  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
-  p.context.KC = ({ children }) => children;
-  p.context.Uy = 'button';
-  p.context.dq = 'icon';
-  p.context.Sy = ({ children }) => children;
-  let renderedCompletion = null;
-  const collectText = node => {
-    if (node == null || typeof node === 'boolean') return '';
-    if (typeof node === 'string' || typeof node === 'number') return String(node);
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    if (typeof node.type === 'function') return collectText(node.type({ ...(node.props || {}), children: node.children }));
-    return collectText(node.children || node.props?.children);
-  };
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(el) { if (mount.dataset?.agyPowertoolsRoot === 'completion') renderedCompletion = el; },
-        unmount() {}
-      };
-    }
-  };
-  p.context.__agyI18n = {
-    t: s => s,
-    uiText: (zh, en, lang) => lang === 'en' ? en : zh
-  };
-  let env;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.responseIndex = () => 0;
-  p.context.__agyPanels = e => { env = e; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  const convState = {
-    conversationId: 'conv-worked-470',
-    stateRev: 1,
-    turns: [{
-      turnNumber: 1,
-      stepIndexStart: 0,
-      stepIndexEnd: 2,
-      status: 'completed',
-      durationMs: 508000,
-      completedAtIso: '2026-12-08T10:00:00.000Z',
-      toolCallCount: 0
-    }],
-    settings
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    if (req.method === 'settings.set') Object.assign(settings, req.settings);
-    const reply = req.method === 'state' ? { ...convState, settings: { ...settings } } : { ...settings };
-    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, reply));
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setTimeout(resolve, 25));
-
-  // Cold boot with language=zh-CN and localizeHostUi=false keeps native Worked for in English
-  assert.equal(labelSpan.textContent, 'Worked for 8m 28s 4 updates');
-  assert.equal(updateSpan.textContent, '');
-  // Powertools' own Completion tooltip remains in Powertools language (zh-CN)
-  assert.match(collectText(renderedCompletion), /完成于/);
-
-  // Live toggle localizeHostUi -> true updates native Worked for span to Chinese immediately
-  await env.change({ localizeHostUi: true });
-  assert.equal(labelSpan.textContent, '用时 8分28秒 4 条进度');
-
-  // Live toggle localizeHostUi -> false reverts native Worked for span back to English immediately
-  await env.change({ localizeHostUi: false });
-  assert.equal(labelSpan.textContent, 'Worked for 8m 28s 4 updates');
 
   p.context.__agyPowertools.dispose();
 });

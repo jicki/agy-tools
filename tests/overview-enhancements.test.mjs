@@ -133,10 +133,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
   const currentOpts = {
     enabled: true,
     language: lang,
-    overviewRange: '30d',
-    titlebarQuickPanel: true,
-    multiAccount: false,
-    syncSharedQuotaPool: false,
+    quickOverview: true,
     ...opts
   };
 
@@ -278,8 +275,10 @@ test('Issue #275 Item 1a: Project & Model cross-filtering, dismissible active fi
     ]
   };
 
-  const ui = createOverviewHarness(null, { overviewRange: '30d', language: 'zh-CN' });
+  const ui = createOverviewHarness(null, { language: 'zh-CN' });
   let tree = ui.renderOverview(dash);
+  ui.find(tree, 'agy-range-30d').props.onClick();
+  tree = ui.renderOverview(dash);
 
   // Initially 3 requests, no active filter chips
   const kpiReqVal = t => ui.collectText(ui.findAll(ui.findAll(t, n => n.props?.className === 'pt-card pt-metric')[0], n => n.props?.className === 'pt-value')[0]).trim();
@@ -376,8 +375,10 @@ test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and
   };
 
   // Test in Page
-  const ui = createOverviewHarness(accountsData, { overviewRange: 'today', language: 'en', multiAccount: true }, { dashboard: dash });
+  const ui = createOverviewHarness(accountsData, { language: 'en' }, { dashboard: dash });
   let tree = ui.renderPage();
+  ui.find(tree, 'agy-range-today').props.onClick();
+  tree = ui.renderPage();
 
   // Switch Overview to 'all' accounts, 'custom' range, heatmap metric 'requests', filter by project '/work/alpha'
   ui.find(tree, 'agy-overview-account-filter-all').props.onClick();
@@ -441,10 +442,12 @@ test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and
   assert.ok(ui.collectText(ui.find(tree, 'agy-errors-table')).includes('503 overloaded'));
 
   // Test QuickPopover preserves Overview filter state across tab switches and supports drill-down
-  const qUi = createOverviewHarness(accountsData, { overviewRange: 'today', language: 'en', multiAccount: true }, { dashboard: dash });
+  const qUi = createOverviewHarness(accountsData, { language: 'en' }, { dashboard: dash });
   let qTree = qUi.renderQuickPopover();
   // Open QuickPopover first
   qUi.find(qTree, 'agy-titlebar-quick-trigger').props.onClick();
+  qTree = qUi.renderQuickPopover();
+  qUi.find(qTree, 'agy-range-today').props.onClick();
   qTree = qUi.renderQuickPopover();
   qUi.find(qTree, 'agy-model-row-gemini-4-neon').props.onClick();
   qTree = qUi.renderQuickPopover();
@@ -486,8 +489,10 @@ test('Issue #275 Item 2: Model statistics TTFT P50/P90 sub-second tooltip and To
   assert.equal(neonStat.bufferedTtftCount, 1);
 
   // Render in zh-CN
-  const zhUi = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
-  const zhTree = zhUi.renderOverview({ requests });
+  const zhUi = createOverviewHarness(null, { language: 'zh-CN' });
+  let zhTree = zhUi.renderOverview({ requests });
+  zhUi.find(zhTree, 'agy-range-today').props.onClick();
+  zhTree = zhUi.renderOverview({ requests });
   const zhNeonRow = zhUi.find(zhTree, 'agy-model-row-gemini-4-neon');
   const zhTtftTip = zhUi.find(zhNeonRow, 'agy-model-avg-ttft').props['data-pt-tip'];
   const zhTokTip = zhUi.find(zhNeonRow, 'agy-model-tokens').props['data-pt-tip'];
@@ -511,7 +516,7 @@ test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribut
 
   // 1. Original 371-cell 7-row Heatmap preserved for <365d ranges (no compact/hourly hacks, no legend)
   {
-    const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
+    const ui = createOverviewHarness(null, { language: 'zh-CN' });
     const tree = ui.renderOverview({ requests: [sampleReq(now - 10_000)] });
     const grid = ui.find(tree, 'agy-usage-heatmap');
     assert.equal(grid.props.className, 'pt-heat-grid');
@@ -522,7 +527,7 @@ test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribut
 
   // 2. Usage distribution is a single Token card (no cost card)
   {
-    const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
+    const ui = createOverviewHarness(null, { language: 'zh-CN' });
     const requests = [
       sampleReq(now - 5000, { id: 'm1', model: 'Gemini 4 Neon', inputTokens: 900, outputTokens: 100 }),
       sampleReq(now - 4000, { id: 'm2', model: 'Gemini 4 Hydrogen', inputTokens: 100, outputTokens: 0 })
@@ -571,7 +576,7 @@ test('Issue #275 Item 4: multi-account weekly source note', () => {
       ]
     };
 
-    const ui = createOverviewHarness(accountsData, { overviewRange: 'weeklyQuota', language: 'zh-CN', multiAccount: true });
+    const ui = createOverviewHarness(accountsData, { language: 'zh-CN' });
     let tree = ui.renderOverview(multiDash);
     // Defaults to active account (alice@example.com) -> note hidden
     assert.equal(ui.find(tree, 'agy-weekly-source-note'), null);
@@ -643,7 +648,7 @@ test('ProjectUsage calls useState hooks before checking D.summarizeProjects avai
   vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, distributionProjects }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown }; })();`, ctx);
   vm.runInContext(panelsCode, ctx);
 
-  const opts = { enabled: true, language: 'en', overviewRange: '30d', titlebarQuickPanel: true, multiAccount: false, syncSharedQuotaPool: false };
+  const opts = { enabled: true, language: 'en', quickOverview: true };
   const panels = ctx.__agyPanels({
     version: '2.20.0-beta.17',
     t: v => ctx.__agyI18n.t(v, 'en'),

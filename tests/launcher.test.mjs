@@ -25,16 +25,7 @@ import {
   verifyRelaunchStarted,
   isRemoteSshEnvironment,
   MAC_DIRECT_LAUNCHER_BUNDLE_ID,
-  MAC_DIRECT_LAUNCHER_NAME,
-  resolveLocalFilePath,
-  resolveVerifiedLocalFilePath,
-  isWindowsRunnableFile,
-  openLocalFile,
-  copyLocalFile,
-  readLocalFileForAttach,
-  parseFileUriAnchor,
-  discoverOpenWithApps,
-  openFileWithApp
+  MAC_DIRECT_LAUNCHER_NAME
 } from '../lib/launcher.mjs';
 import { startSidecarWebUi, renderAuxPaneHtml } from '../lib/sidecar-ui.mjs';
 
@@ -106,38 +97,38 @@ test('macOS removes legacy duplicate launcher app, auto-relaunches with circuit 
 
     const now = 1_700_000_000_000;
     const baseEnv = { ANTIGRAVITY_AGENTAPI_EXE: lsExe, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5001' };
-    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'darwin', env: baseEnv, enabled: true, macAutoRelaunch: false, now }).reason, 'disabled');
-    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'win32', env: baseEnv, enabled: true, macAutoRelaunch: true, now }).reason, 'not-darwin');
-    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'darwin', env: {}, enabled: true, macAutoRelaunch: true, now }).reason, 'non-interactive');
+    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'darwin', env: baseEnv, enabled: false, now }).reason, 'disabled');
+    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'win32', env: baseEnv, enabled: true, now }).reason, 'not-darwin');
+    assert.equal(shouldAutoRelaunchMac({ dataDir, platform: 'darwin', env: {}, enabled: true, now }).reason, 'non-interactive');
 
     let launches = 0;
     const fakeRelaunch = () => { launches++; return { scheduled: true }; };
-    const first = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: baseEnv, enabled: true, macAutoRelaunch: true, now, relaunch: fakeRelaunch });
+    const first = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: baseEnv, enabled: true, now, relaunch: fakeRelaunch });
     assert.equal(first.relaunched, true);
     assert.equal(launches, 1);
 
     // Same session blocked
-    const sameSession = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: baseEnv, enabled: true, macAutoRelaunch: true, now: now + 5000, relaunch: fakeRelaunch });
+    const sameSession = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: baseEnv, enabled: true, now: now + 5000, relaunch: fakeRelaunch });
     assert.equal(sameSession.relaunched, false);
     assert.equal(sameSession.reason, 'already-attempted-session');
 
     // New session within 120s cooldown blocked
-    const cool = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5002' }, enabled: true, macAutoRelaunch: true, now: now + 30_000, relaunch: fakeRelaunch });
+    const cool = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5002' }, enabled: true, now: now + 30_000, relaunch: fakeRelaunch });
     assert.equal(cool.relaunched, false);
     assert.equal(cool.reason, 'cooldown');
 
     // Second consecutive attempt after cooldown succeeds, then 3rd trips circuit breaker
-    const second = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5002' }, enabled: true, macAutoRelaunch: true, now: now + 130_000, relaunch: fakeRelaunch });
+    const second = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5002' }, enabled: true, now: now + 130_000, relaunch: fakeRelaunch });
     assert.equal(second.relaunched, true);
     assert.equal(launches, 2);
 
-    const tripped = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5003' }, enabled: true, macAutoRelaunch: true, now: now + 260_000, relaunch: fakeRelaunch });
+    const tripped = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5003' }, enabled: true, now: now + 260_000, relaunch: fakeRelaunch });
     assert.equal(tripped.relaunched, false);
     assert.equal(tripped.reason, 'circuit-open');
 
     // Successful debug port connection resets circuit breaker
     recordDebugPortReady({ dataDir });
-    const recovered = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5004' }, enabled: true, macAutoRelaunch: true, now: now + 390_000, relaunch: fakeRelaunch });
+    const recovered = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5004' }, enabled: true, now: now + 390_000, relaunch: fakeRelaunch });
     assert.equal(recovered.relaunched, true);
     assert.equal(launches, 3);
   } finally {
@@ -188,58 +179,6 @@ test('macOS configure and restore only remove owned launcher bundles directly in
       const unowned = run();
       assert.deepEqual(unowned.removedLegacyMacApps ?? unowned.restored, []);
       assert.equal(existsSync(owned), true);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('Windows default open blocks runnable paths with trailing dots, spaces and NTFS streams', async () => {
-  const paths = ['file.exe.', 'file.BAT ', 'file.cmd. .', 'file.exe::$DATA', 'document.txt:stream', 'document.txt:stream:$DATA'];
-  for (const path of paths) {
-    assert.equal(isWindowsRunnableFile(`C:/Folder/${path}`), true, path);
-    await assert.rejects(() => openLocalFile(`file:///C:/Folder/${encodeURIComponent(path)}`, {
-      platform: 'win32',
-      exists: () => true,
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess() { assert.fail('must not spawn'); }
-    }), /可能直接执行/);
-  }
-  for (const path of ['C:/Folder/document.txt', 'C:/Folder/document.txt. ', 'C:document.txt', '\\\\?\\C:\\Folder\\document.txt']) {
-    assert.equal(isWindowsRunnableFile(path), false, path);
-  }
-});
-
-test('Windows batch editor quotes both paths and preserves the argument through cmd.exe', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-editor-spaces-'));
-  try {
-    const bin = join(root, 'Editor Bin');
-    const file = join(root, 'Target File.txt');
-    mkdirSync(bin);
-    writeFileSync(file, '');
-    for (const ext of ['cmd', 'bat']) {
-      const editor = join(bin, `code.${ext}`);
-      const received = join(bin, 'received.txt');
-      writeFileSync(editor, '@echo off\r\n> "%~dp0received.txt" echo(%~1\r\n');
-      let calls = 0;
-      await openFileWithApp(pathToFileURL(file).href, 'vscode', {
-        home: root, platform: 'win32', env: { ...process.env, PATH: bin },
-        exists: path => path === editor || path === file,
-        spawnProcess(command, args, options) {
-          calls += 1;
-          assert.deepEqual(args, ['/d', '/s', '/c', `""${editor}" "${file}""`]);
-          assert.equal(options.windowsVerbatimArguments, true);
-          if (process.platform === 'win32') {
-            const child = spawnSync(command, args, { ...options, detached: false });
-            assert.ifError(child.error);
-            assert.equal(child.status, 0);
-            assert.equal(readFileSync(received, 'utf8').trim(), file);
-          }
-        }
-      });
-      assert.equal(calls, 1);
-      rmSync(editor);
-      rmSync(received, { force: true });
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -402,7 +341,7 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
     s.once('error', reject);
     s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
   });
-  let relaunched = 0, savedMacAuto = true;
+  let relaunched = 0, savedEnabled = true;
   const close = await startSidecarWebUi({
     port: freePort,
     token: 'secret-token',
@@ -412,12 +351,11 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
       compatibilityError: 'Antigravity compatibility: um (missing)',
       clientVersion: '2.34.0',
       connected: true,
-      enabled: true,
-      macAutoRelaunch: savedMacAuto,
+      enabled: savedEnabled,
       language: 'zh-CN'
     }),
     onRelaunch: async () => { relaunched++; return { scheduled: true }; },
-    onSetSettings: async patch => { savedMacAuto = Boolean(patch.macAutoRelaunch); return { macAutoRelaunch: savedMacAuto }; }
+    onSetSettings: async patch => { savedEnabled = Boolean(patch.enabled); return { enabled: savedEnabled }; }
   });
   try {
     const html = renderAuxPaneHtml({ version: '2.13.0', language: 'zh-CN' });
@@ -425,9 +363,7 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
     assert.ok(html.includes('复制启动命令'));
     assert.equal(html.includes('检查插件更新'), false);
     assert.ok(html.includes('复制诊断信息'));
-    assert.ok(html.includes('id="mac-auto-relaunch-row"'));
-    assert.ok(html.includes('id="mac-auto-relaunch-toggle"'));
-    assert.ok(html.includes("data.platform === 'darwin'"));
+    assert.equal(html.includes('mac-auto-relaunch'), false);
     assert.ok(!html.includes('Antigravity (Powertools).app'));
     assert.ok(html.includes('[hidden] { display: none !important; }'));
     assert.equal(html.includes('\u00b7'), false);
@@ -435,20 +371,26 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
     assert.ok(inlineScript);
     new Function(inlineScript);
 
-    assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/settings`, { method: 'POST', body: '{"macAutoRelaunch":false}' })).status, 401);
+    assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/settings`, { method: 'POST', body: '{"enabled":false}' })).status, 401);
     const badSettings = await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
       method: 'POST',
       headers: { 'x-sidecar-token': 'secret-token', 'Content-Type': 'application/json' },
       body: '{"other":1}'
     });
     assert.equal(badSettings.status, 400);
-    const okSettings = await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
+    const retiredSettings = await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
       method: 'POST',
       headers: { 'x-sidecar-token': 'secret-token', 'Content-Type': 'application/json' },
       body: '{"macAutoRelaunch":false}'
     });
+    assert.equal(retiredSettings.status, 400);
+    const okSettings = await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
+      method: 'POST',
+      headers: { 'x-sidecar-token': 'secret-token', 'Content-Type': 'application/json' },
+      body: '{"enabled":false}'
+    });
     assert.equal(okSettings.status, 200);
-    assert.equal(savedMacAuto, false);
+    assert.equal(savedEnabled, false);
 
     const unauth = await fetch(`http://127.0.0.1:${freePort}/api/status`);
     assert.equal(unauth.status, 401);
@@ -476,453 +418,11 @@ test('Sidecar Aux Pane Web UI serves relaunch prompt copy, enforces token auth, 
   }
 });
 
-test('resolveLocalFilePath and resolveVerifiedLocalFilePath verify non-global IPs via DNS without domain suffix hardcoding', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-file-uri-'));
-  try {
-    const file = join(dir, 'sample #1.md');
-    writeFileSync(file, 'hello', 'utf8');
-    const fileUri = `${pathToFileURL(file).href}#L10-L20`;
-    assert.equal(resolveLocalFilePath(fileUri), file);
-    // Unescaped '#' in directory/file names (e.g. project-C#/app.exe) must not be truncated as URL hash
-    const hashDir = join(dir, 'project-C#');
-    mkdirSync(hashDir);
-    const hashFile = join(hashDir, 'app.exe');
-    writeFileSync(hashFile, 'bin', 'utf8');
-    const rawHashUri = pathToFileURL(hashFile).href.replaceAll('%23', '#');
-    assert.equal(resolveLocalFilePath(rawHashUri), hashFile);
-    assert.equal(resolveLocalFilePath(`${rawHashUri}#L10-L20`), hashFile);
-    // Antigravity URI serializer encodes '/' and second '#' inside the fragment as %2F and %23
-    const fragStart = rawHashUri.indexOf('#');
-    const encodedFragUri = `${rawHashUri.slice(0, fragStart + 1)}${rawHashUri.slice(fragStart + 1).replaceAll('/', '%2F')}`;
-    assert.equal(resolveLocalFilePath(encodedFragUri), hashFile);
-    assert.equal(resolveLocalFilePath(`${encodedFragUri}%23L10-L20`), hashFile);
-    const readmeInHashDir = join(hashDir, 'README.md');
-    writeFileSync(readmeInHashDir, '# hi', 'utf8');
-    const rawReadmeUri = pathToFileURL(readmeInHashDir).href.replaceAll('%23', '#');
-    assert.equal(resolveLocalFilePath(`${rawReadmeUri}#installation`), readmeInHashDir);
-    const readmeFragStart = rawReadmeUri.indexOf('#');
-    const encodedReadmeUri = `${rawReadmeUri.slice(0, readmeFragStart + 1)}${rawReadmeUri.slice(readmeFragStart + 1).replaceAll('/', '%2F')}%23installation`;
-    assert.equal(resolveLocalFilePath(encodedReadmeUri), readmeInHashDir);
-    assert.throws(() => resolveLocalFilePath('https://example.com/a.md'), /仅支持本地文件链接/);
-    assert.throws(() => resolveLocalFilePath('file://evil.example/share/a.md'), /仅支持本机或局域网文件路径/);
-    assert.throws(() => resolveLocalFilePath('file://8.8.8.8/share/a.md', { platform: 'win32' }), /仅支持本机或局域网文件路径/);
-    assert.throws(() => resolveLocalFilePath('file://192.168.1.10/share/a.md', { platform: 'darwin' }), /仅支持本机或局域网文件路径/);
-    assert.equal(resolveLocalFilePath('file://192.168.1.10/share/%E4%BA%AE%E5%BA%A6%20%E5%AF%B9%E6%AF%94%E5%BA%A6.png', { platform: 'win32' }), '\\\\192.168.1.10\\share\\亮度 对比度.png');
-    assert.equal(resolveLocalFilePath('file:////192.168.1.10/share/shot.png', { platform: 'win32' }), '\\\\192.168.1.10\\share\\shot.png');
-    assert.equal(resolveLocalFilePath('file://100.64.1.2/media/clip.mp4', { platform: 'win32' }), '\\\\100.64.1.2\\media\\clip.mp4');
-    assert.equal(resolveLocalFilePath('file://wsl.localhost/Ubuntu-24.04/home/dev/a.txt', { platform: 'win32' }), '\\\\wsl.localhost\\Ubuntu-24.04\\home\\dev\\a.txt');
-    assert.equal(resolveLocalFilePath('file://wsl$/Ubuntu-24.04/home/dev/a.txt', { platform: 'win32' }), '\\\\wsl$\\Ubuntu-24.04\\home\\dev\\a.txt');
-    assert.throws(() => resolveLocalFilePath(''), /文件路径无效/);
-
-    // Async DNS-before-SMB verification allows any hostname resolving strictly to non-global IPs (custom split-DNS, Tailscale MagicDNS, NetBIOS)
-    const dnsCalls = [];
-    const fakeLookup = async host => {
-      dnsCalls.push(host);
-      if (host === 'nas') return [{ address: '192.168.1.20', family: 4 }];
-      if (host === 'nas.mycompany.com') return [{ address: '10.20.30.40', family: 4 }];
-      if (host === 'synology.tail1a2b.ts.net') return [{ address: '100.64.2.9', family: 4 }, { address: 'fd7a:115c:a1e0::1', family: 6 }];
-      if (host === 'evil.example') return [{ address: '93.184.216.34', family: 4 }];
-      if (host === 'dual.example') return [{ address: '192.168.1.10', family: 4 }, { address: '8.8.8.8', family: 4 }];
-      throw new Error('ENOTFOUND');
-    };
-    assert.equal(await resolveVerifiedLocalFilePath('file://192.168.1.10/share/a.png', { platform: 'win32', lookup: fakeLookup }), '\\\\192.168.1.10\\share\\a.png');
-    assert.equal(dnsCalls.length, 0); // Literal IPs skip DNS completely
-    assert.equal(await resolveVerifiedLocalFilePath('file://nas/photos/test.png', { platform: 'win32', lookup: fakeLookup }), '\\\\nas\\photos\\test.png');
-    assert.equal(await resolveVerifiedLocalFilePath('file://nas.mycompany.com/share/doc.pdf', { platform: 'win32', lookup: fakeLookup }), '\\\\nas.mycompany.com\\share\\doc.pdf');
-    assert.equal(await resolveVerifiedLocalFilePath('file://synology.tail1a2b.ts.net/media/a.png', { platform: 'win32', lookup: fakeLookup }), '\\\\synology.tail1a2b.ts.net\\media\\a.png');
-    await assert.rejects(() => resolveVerifiedLocalFilePath('file://evil.example/share/a.md', { platform: 'win32', lookup: fakeLookup }), /仅支持本机或局域网文件路径/);
-    await assert.rejects(() => resolveVerifiedLocalFilePath('file://dual.example/share/a.md', { platform: 'win32', lookup: fakeLookup }), /仅支持本机或局域网文件路径/);
-    await assert.rejects(() => resolveVerifiedLocalFilePath('file://unknown-host/share/a.md', { platform: 'win32', lookup: fakeLookup }), /无法解析局域网主机路径/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('openLocalFile dispatches platform commands and blocks runnable Windows files on open', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-open-file-'));
-  try {
-    const doc = join(dir, 'notes.md');
-    const commaFile = join(dir, 'a,b.txt');
-    const script = join(dir, 'run.js');
-    writeFileSync(doc, '# hi', 'utf8');
-    writeFileSync(commaFile, 'x', 'utf8');
-    writeFileSync(script, 'console.log(1)', 'utf8');
-    const calls = [];
-    const fakeSpawn = (cmd, args, opts) => {
-      assert.equal(opts.env?.ELECTRON_RUN_AS_NODE, undefined);
-      const { env: _env, ...restOpts } = opts;
-      calls.push({ cmd, args, opts: restOpts });
-      return { unref() {} };
-    };
-
-    await openLocalFile(pathToFileURL(doc).href, { action: 'open', platform: 'win32', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(commaFile).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'darwin', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'linux', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(script).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
-
-    assert.deepEqual(calls[0], { cmd: 'explorer.exe', args: [doc], opts: { detached: true, stdio: 'ignore' } });
-    assert.deepEqual(calls[1], { cmd: 'explorer.exe', args: [`/select,"${doc}"`], opts: { detached: true, stdio: 'ignore', windowsVerbatimArguments: true } });
-    assert.deepEqual(calls[2], { cmd: 'explorer.exe', args: [`/select,"${commaFile}"`], opts: { detached: true, stdio: 'ignore', windowsVerbatimArguments: true } });
-    assert.deepEqual(calls[3], { cmd: 'open', args: ['-R', doc], opts: { detached: true, stdio: 'ignore' } });
-    assert.deepEqual(calls[4], { cmd: 'xdg-open', args: [dir], opts: { detached: true, stdio: 'ignore' } });
-    assert.deepEqual(calls[5], { cmd: 'explorer.exe', args: [`/select,"${script}"`], opts: { detached: true, stdio: 'ignore', windowsVerbatimArguments: true } });
-
-    // Windows local drive paths with spaces and Unicode quote only the path after /select,
-    await openLocalFile('file:///D:/work/2026%20%E9%A1%B9%E7%9B%AE%E5%BD%92%E6%A1%A3/demo-%E5%8E%9F%E5%9B%BE.gif', {
-      action: 'reveal',
-      platform: 'win32',
-      spawnProcess: fakeSpawn,
-      exists: () => true,
-      stat: () => ({ isDirectory: () => false })
-    });
-    assert.deepEqual(calls[6], {
-      cmd: 'explorer.exe',
-      args: ['/select,"D:\\work\\2026 项目归档\\demo-原图.gif"'],
-      opts: { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }
-    });
-
-    // Windows LAN UNC paths with spaces quote cleanly for explorer /select
-    await openLocalFile('file://192.168.1.10/share/a%20b.png', {
-      action: 'reveal',
-      platform: 'win32',
-      spawnProcess: fakeSpawn,
-      exists: () => true,
-      stat: () => ({ isDirectory: () => false })
-    });
-    assert.deepEqual(calls[7], {
-      cmd: 'explorer.exe',
-      args: ['/select,"\\\\192.168.1.10\\share\\a b.png"'],
-      opts: { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }
-    });
-
-    // Drive roots open directly without /select
-    await openLocalFile('file:///D:/', {
-      action: 'reveal',
-      platform: 'win32',
-      spawnProcess: fakeSpawn,
-      exists: () => true,
-      stat: () => ({ isDirectory: () => true })
-    });
-    assert.deepEqual(calls[8], {
-      cmd: 'explorer.exe',
-      args: ['D:\\'],
-      opts: { detached: true, stdio: 'ignore' }
-    });
-
-    assert.equal(isWindowsRunnableFile(script), true);
-    assert.equal(isWindowsRunnableFile(doc), false);
-    await assert.rejects(() => openLocalFile(pathToFileURL(script).href, { action: 'open', platform: 'win32', spawnProcess: fakeSpawn }), /可能直接执行/);
-    await assert.rejects(() => openLocalFile(pathToFileURL(doc).href, { action: 'delete', spawnProcess: fakeSpawn }), /不支持的文件操作/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('copyLocalFile runs asynchronously across platforms with safe URI encoding', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-copy-file-'));
-  try {
-    const file = join(dir, 'shot #1.png');
-    writeFileSync(file, 'png', 'utf8');
-    const fileUri = pathToFileURL(file).href;
-    const calls = [];
-    const fakeSpawn = (cmd, args, opts) => {
-      const child = new EventEmitter();
-      child.stderr = new EventEmitter();
-      let written = '';
-      child.stdin = { on() {}, end(chunk) { written += String(chunk || ''); } };
-      child.kill = () => {};
-      const entry = { cmd, args, opts, get stdin() { return written; } };
-      calls.push(entry);
-      queueMicrotask(() => {
-        if (cmd === 'wl-copy') child.emit('error', new Error('ENOENT'));
-        else child.emit('close', 0);
-      });
-      return child;
-    };
-
-    await copyLocalFile(fileUri, { platform: 'win32', spawnProcess: fakeSpawn, env: {} });
-    await copyLocalFile(fileUri, { platform: 'darwin', spawnProcess: fakeSpawn, env: {} });
-    await copyLocalFile(fileUri, { platform: 'linux', spawnProcess: fakeSpawn, env: {} });
-
-    assert.equal(calls[0].cmd, 'powershell.exe');
-    assert.equal(calls[0].args.includes('-WindowStyle'), false);
-    assert.equal(calls[0].args.includes('-ExecutionPolicy'), false);
-    assert.equal(calls[0].opts.env.AGY_CLIPBOARD_PATH, file);
-    assert.equal(calls[1].cmd, 'osascript');
-    assert.equal(calls[1].opts.env.AGY_CLIPBOARD_PATH, file);
-    assert.equal(calls[2].cmd, 'wl-copy');
-    assert.equal(calls[3].cmd, 'xclip');
-    assert.equal(calls[3].stdin, `${pathToFileURL(file).href}\n`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('isRemoteSshEnvironment detects headless SSH remote hosts without false positives on local desktop', () => {
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', DISPLAY: ':0' } }), false);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), false);
-});
-
-test('readLocalFileForAttach returns base64 media for images/PDFs, mentions for code/folders/oversized, and rejects missing or remote URIs', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-attach-'));
-  try {
-    const imgPath = join(dir, 'sample.png');
-    const imgBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-    writeFileSync(imgPath, imgBytes);
-    const pdfPath = join(dir, 'spec.pdf');
-    writeFileSync(pdfPath, Buffer.from('%PDF-1.7\n'));
-    const codePath = join(dir, 'index.mjs');
-    writeFileSync(codePath, 'export const ok = true;\n');
-    const subDir = join(dir, 'folder');
-    mkdirSync(subDir);
-
-    const imgRes = await readLocalFileForAttach(pathToFileURL(imgPath).href);
-    assert.equal(imgRes.mode, 'media');
-    assert.equal(imgRes.mimeType, 'image/png');
-    assert.equal(imgRes.name, 'sample.png');
-    assert.equal(imgRes.base64, imgBytes.toString('base64'));
-
-    const pdfRes = await readLocalFileForAttach(pathToFileURL(pdfPath).href);
-    assert.equal(pdfRes.mode, 'media');
-    assert.equal(pdfRes.mimeType, 'application/pdf');
-
-    const oversizedRes = await readLocalFileForAttach(pathToFileURL(imgPath).href, { maxMediaBytes: 4 });
-    assert.equal(oversizedRes.mode, 'mention');
-    assert.equal(oversizedRes.oversized, true);
-    assert.equal(oversizedRes.base64, undefined);
-
-    const codeRes = await readLocalFileForAttach(pathToFileURL(codePath).href);
-    assert.equal(codeRes.mode, 'mention');
-    assert.equal(codeRes.kind, 'file');
-    assert.equal(codeRes.isDirectory, false);
-
-    const dirRes = await readLocalFileForAttach(pathToFileURL(subDir).href);
-    assert.equal(dirRes.mode, 'mention');
-    assert.equal(dirRes.kind, 'directory');
-    assert.equal(dirRes.isDirectory, true);
-
-    await assert.rejects(() => readLocalFileForAttach(pathToFileURL(join(dir, 'missing.png')).href), /不存在/);
-    await assert.rejects(() => readLocalFileForAttach('https://example.com/a.png'), /仅支持本地文件/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('parseFileUriAnchor, discoverOpenWithApps, and openFileWithApp detect installed local apps, jump to exact lines, open terminals in parent dir, and guard Windows .cmd', async () => {
-  assert.deepEqual(parseFileUriAnchor('file:///repo/a.js#L42'), { line: 42, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/a.js#L18C7-L25'), { line: 18, column: 7 });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/a.js#L9:3'), { line: 9, column: 3 });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/README.md#overview'), { line: null, column: null });
-  // PR #98: trailing :line[:col] suffixes and %3A-encoded suffixes
-  assert.deepEqual(parseFileUriAnchor('file:///repo/get_search_suggest.go:371'), { line: 371, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/get_search_suggest.go:2386-2446'), { line: 2386, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/get_search_suggest.go:371:12'), { line: 371, column: 12 });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/get_search_suggest.go:10:2-20:5'), { line: 10, column: 2 });
-  assert.deepEqual(parseFileUriAnchor('file:///repo/get_search_suggest.go%3A371'), { line: 371, column: null });
-  assert.equal(resolveLocalFilePath('file:///repo/get_search_suggest.go:371', { platform: 'darwin' }), '/repo/get_search_suggest.go');
-  assert.equal(resolveLocalFilePath('file:///repo/get_search_suggest.go:2386-2446', { platform: 'darwin' }), '/repo/get_search_suggest.go');
-  assert.equal(resolveLocalFilePath('file:///repo/get_search_suggest.go:371:12', { platform: 'darwin' }), '/repo/get_search_suggest.go');
-  assert.equal(resolveLocalFilePath('file:///C:/repo/a.go:371:8', { platform: 'win32' }), 'C:\\repo\\a.go');
-  // Edge Case 1: '#' in directory names & :line + #heading & #L precedence
-  assert.equal(resolveLocalFilePath('file:///dir/project-C#/app.go:42:3', { platform: 'linux' }), '/dir/project-C#/app.go');
-  assert.deepEqual(parseFileUriAnchor('file:///dir/project-C#/app.go:42:3'), { line: 42, column: 3 });
-  assert.equal(resolveLocalFilePath('file:///dir/project-C#%2Fapp.go:42:3', { platform: 'linux' }), '/dir/project-C#/app.go');
-  assert.deepEqual(parseFileUriAnchor('file:///dir/project-C#%2Fapp.go:42:3'), { line: 42, column: 3 });
-  assert.equal(resolveLocalFilePath('file:///dir/README.md:10#heading', { platform: 'linux' }), '/dir/README.md');
-  assert.deepEqual(parseFileUriAnchor('file:///dir/README.md:10#heading'), { line: 10, column: null });
-  assert.equal(resolveLocalFilePath('file:///dir/project-C#/README.md:10#heading', { platform: 'linux' }), '/dir/project-C#/README.md');
-  assert.deepEqual(parseFileUriAnchor('file:///dir/project-C#/README.md:10#heading'), { line: 10, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/app.go:5#L10'), { line: 10, column: null });
-  // Edge Case 3: invalid :0 / col === 0 / endLine === 0 / endCol === 0 is NOT stripped, and #L anchor skips colon stripping
-  assert.equal(resolveLocalFilePath('file:///dir/app.go:0', { platform: 'linux' }), '/dir/app.go:0');
-  assert.equal(resolveLocalFilePath('file:///dir/app.go:0:4', { platform: 'linux' }), '/dir/app.go:0:4');
-  assert.equal(resolveLocalFilePath('file:///dir/log:12:00', { platform: 'linux' }), '/dir/log:12:00');
-  assert.equal(resolveLocalFilePath('file:///dir/file:12-0', { platform: 'linux' }), '/dir/file:12-0');
-  assert.equal(resolveLocalFilePath('file:///dir/file:12:1-15:0', { platform: 'linux' }), '/dir/file:12:1-15:0');
-  assert.equal(resolveLocalFilePath('file:///dir/server:8080#L10', { platform: 'linux' }), '/dir/server:8080');
-  assert.deepEqual(parseFileUriAnchor('file:///dir/app.go:0'), { line: null, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/app.go:0:4'), { line: null, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/log:12:00'), { line: null, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/file:12-0'), { line: null, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/file:12:1-15:0'), { line: null, column: null });
-  assert.deepEqual(parseFileUriAnchor('file:///dir/server:8080#L10'), { line: 10, column: null });
-
-  const encodedWinDrive = resolveLocalFilePath('file:///d%3A/repo/lib/launcher.mjs', { platform: 'win32' });
-  assert.equal(encodedWinDrive, 'd:\\repo\\lib\\launcher.mjs');
-
-  const dir = mkdtempSync(join(tmpdir(), 'agy-editor-'));
-  try {
-    const posixBin = '/mock/bin';
-    const cursorBin = join(posixBin, 'cursor');
-    const zedBin = join(posixBin, 'zed');
-    const kittyBin = join(posixBin, 'kitty');
-    const posixFile = '/workspace/main.mjs';
-    const linuxExists = p => p === posixFile || p === cursorBin || p === zedBin || p === kittyBin;
-
-    const linuxApps = discoverOpenWithApps({ platform: 'linux', env: { PATH: posixBin }, home: '/mock/home', exists: linuxExists, readdir: () => [] });
-    assert.deepEqual(linuxApps.map(a => a.id), ['cursor', 'zed', 'default', 'explorer', 'kitty']);
-
-    const calls = [];
-    const fakeSpawn = (cmd, args, opts) => {
-      calls.push({ cmd, args, opts });
-      return { on() {}, unref() {} };
-    };
-
-    const uriWithLine = 'file:///workspace/main.mjs#L27C4';
-    const resCursor = await openFileWithApp(uriWithLine, 'cursor', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: linuxExists,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(resCursor.appId, 'cursor');
-    assert.equal(resCursor.line, 27);
-    assert.equal(resCursor.column, 4);
-    assert.deepEqual(calls[0].args, ['-g', `${posixFile}:27:4`]);
-
-    const resZed = await openFileWithApp(uriWithLine, 'zed', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: linuxExists,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(resZed.appId, 'zed');
-    assert.deepEqual(calls[1].args, [`${posixFile}:27:4`]);
-
-    const golandBin = join(posixBin, 'goland');
-    const resGoland = await openFileWithApp('file:///workspace/main.mjs:371:12', 'goland', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: p => linuxExists(p) || p === golandBin,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(resGoland.appId, 'goland');
-    assert.equal(resGoland.path, posixFile);
-    assert.equal(resGoland.line, 371);
-    assert.equal(resGoland.column, 12);
-    assert.deepEqual(calls[2].args, ['--line', '371', '--column', '12', posixFile]);
-
-    // Edge Case 2: POSIX filename legitimately containing :digit (e.g. /workspace/backup-12:30) is preserved untouched and colon anchor suppressed
-    const literalColonFile = '/workspace/backup-12:30';
-    const literalRes = await openFileWithApp('file:///workspace/backup-12:30', 'goland', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: p => p === literalColonFile || p === golandBin,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(literalRes.path, literalColonFile);
-    assert.equal(literalRes.line, null);
-    assert.equal(literalRes.column, null);
-    assert.deepEqual(calls[3].args, [literalColonFile]);
-
-    // Hash anchor #L7 still works on a literal :digit filename
-    const literalHashRes = await openFileWithApp('file:///workspace/backup-12:30#L7', 'goland', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: p => p === literalColonFile || p === golandBin,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(literalHashRes.path, literalColonFile);
-    assert.equal(literalHashRes.line, 7);
-    assert.deepEqual(calls[4].args, ['--line', '7', literalColonFile]);
-
-    // FS-aware openLocalFile, copyLocalFile, and readLocalFileForAttach preserve literal :digit filenames on POSIX
-    const openLiteral = await openLocalFile('file:///workspace/backup-12:30', {
-      action: 'open',
-      platform: 'linux',
-      exists: p => p === literalColonFile,
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(openLiteral.path, literalColonFile);
-    const attachLiteral = await readLocalFileForAttach('file:///workspace/backup-12:30', {
-      platform: 'linux',
-      exists: p => p === literalColonFile,
-      stat: () => ({ isDirectory: () => false, size: 12 })
-    });
-    assert.equal(attachLiteral.path, literalColonFile);
-    const copyCalls = [];
-    const copyLiteral = await copyLocalFile('file:///workspace/backup-12:30', {
-      platform: 'darwin',
-      exists: p => p === literalColonFile,
-      spawnProcess: (cmd, args, opts) => {
-        const child = new EventEmitter();
-        child.stderr = new EventEmitter();
-        child.kill = () => {};
-        copyCalls.push({ cmd, args, env: opts.env });
-        queueMicrotask(() => child.emit('close', 0));
-        return child;
-      },
-      env: {}
-    });
-    assert.equal(copyLiteral.path, literalColonFile);
-    assert.equal(copyCalls[0].env.AGY_CLIPBOARD_PATH, literalColonFile);
-
-    await openFileWithApp(uriWithLine, 'kitty', {
-      platform: 'linux',
-      env: { PATH: posixBin },
-      home: '/mock/home',
-      exists: linuxExists,
-      readdir: () => [],
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess: fakeSpawn
-    });
-    assert.equal(calls[6].opts.cwd, '/workspace');
-
-    await assert.rejects(
-      () => openFileWithApp(uriWithLine, 'windsurf', {
-        platform: 'linux',
-        env: { PATH: posixBin },
-        home: '/mock/home',
-        exists: linuxExists,
-        readdir: () => [],
-        stat: () => ({ isDirectory: () => false }),
-        spawnProcess: fakeSpawn
-      }),
-      /未在本机检测到/
-    );
-
-    // Windows .cmd fallback blocks shell metacharacters (&, |, %, etc.) to prevent cmd.exe injection
-    const binDir = join(dir, 'bin');
-    mkdirSync(binDir);
-    const winCmd = join(binDir, 'code.cmd');
-    writeFileSync(winCmd, '@echo off\r\n');
-    const unsafeFile = join(dir, 'a&calc.js');
-    writeFileSync(unsafeFile, '');
-    await assert.rejects(
-      () => openFileWithApp(pathToFileURL(unsafeFile).href, 'vscode', {
-        platform: 'win32',
-        env: { PATH: binDir },
-        home: dir,
-        exists: p => p === winCmd || p === unsafeFile,
-        readdir: () => [],
-        stat: () => ({ isDirectory: () => false }),
-        spawnProcess: fakeSpawn
-      }),
-      /敏感字符/
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 
@@ -998,7 +498,7 @@ test('recordDebugPortReady clears relaunch cooldown timestamps on success so reo
     const r1 = maybeAutoRelaunchMac({
       dataDir, home: root, platform: 'darwin',
       env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:51001' },
-      enabled: true, macAutoRelaunch: true, now: 1_000_000, relaunch: fakeRelaunch
+      enabled: true, now: 1_000_000, relaunch: fakeRelaunch
     });
     assert.equal(r1.relaunched, true);
     recordDebugPortReady({ dataDir });
@@ -1007,7 +507,7 @@ test('recordDebugPortReady clears relaunch cooldown timestamps on success so reo
     const r2 = maybeAutoRelaunchMac({
       dataDir, home: root, platform: 'darwin',
       env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:51002' },
-      enabled: true, macAutoRelaunch: true, now: 1_020_000, relaunch: fakeRelaunch
+      enabled: true, now: 1_020_000, relaunch: fakeRelaunch
     });
     assert.equal(r2.relaunched, true);
     assert.equal(relaunches, 2);
@@ -1035,10 +535,10 @@ test('cold-start coordinator schedules at most one macOS relaunch per session', 
       relaunch: () => { calls++; return { scheduled: true }; }
     });
     assert.equal(coord.isScheduled(), false);
-    const first = coord.attemptMac({ enabled: true, macAutoRelaunch: true });
+    const first = coord.attemptMac({ enabled: true });
     assert.equal(first.relaunched, true);
     assert.equal(coord.isScheduled(), true);
-    const second = coord.attemptMac({ enabled: true, macAutoRelaunch: true });
+    const second = coord.attemptMac({ enabled: true });
     assert.equal(second.relaunched, false);
     assert.equal(second.reason, 'already-attempted-session');
     assert.equal(calls, 1);
@@ -1455,7 +955,7 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
       token: emptyToken,
       version: '2.17.2',
       getStatus: async () => ({ healthy: true, enabled: true, language: 'en' }),
-      onSetSettings: async () => { sideEffects++; return { macAutoRelaunch: false }; },
+      onSetSettings: async () => { sideEffects++; return { enabled: false }; },
       onRelaunch: async () => { sideEffects++; return { scheduled: true }; }
     });
     try {
@@ -1465,7 +965,7 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-sidecar-token': '' },
-        body: JSON.stringify({ macAutoRelaunch: false })
+        body: JSON.stringify({ enabled: false })
       })).status, 401);
       assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/relaunch`, {
         method: 'POST',
@@ -1521,54 +1021,6 @@ test('Issue #157 & PR #158: resolveMacSourceApp and resolveAntigravityExecutable
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('openLocalFile and openFileWithApp sanitize Electron and Antigravity env vars (#394)', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-open-env-'));
-  try {
-    const file = join(root, 'notes.md');
-    const vsCodeDir = join(root, 'Programs', 'Microsoft VS Code');
-    mkdirSync(vsCodeDir, { recursive: true });
-    const editor = join(vsCodeDir, 'Code.exe');
-    writeFileSync(file, '# hello\n');
-    writeFileSync(editor, '');
-    const dirtyEnv = {
-      PATH: root,
-      USER_KEEP: '1',
-      ELECTRON_RUN_AS_NODE: '1',
-      NODE_OPTIONS: '--max-old-space-size=4096',
-      ANTIGRAVITY_CSRF_TOKEN: 'secret-token',
-      ANTIGRAVITY_SIDECAR_TOKEN: 'sidecar-secret',
-      AGY_POWERTOOLS_VERSION: '2.20.0'
-    };
-
-    const seen = [];
-    await openLocalFile(pathToFileURL(file).href, {
-      platform: 'win32',
-      env: dirtyEnv,
-      exists: p => p === file,
-      stat: () => ({ isDirectory: () => false }),
-      spawnProcess(cmd, args, opts) { seen.push({ cmd, args, env: opts.env }); }
-    });
-    await openFileWithApp(pathToFileURL(file).href, 'vscode', {
-      home: root,
-      platform: 'win32',
-      env: { ...dirtyEnv, LOCALAPPDATA: root },
-      exists: p => p === file || p === editor,
-      spawnProcess(cmd, args, opts) { seen.push({ cmd, args, env: opts.env }); }
-    });
-    assert.equal(seen.length, 2);
-    for (const call of seen) {
-      assert.equal(call.env.USER_KEEP, '1');
-      assert.equal(call.env.ELECTRON_RUN_AS_NODE, undefined);
-      assert.equal(call.env.NODE_OPTIONS, undefined);
-      assert.equal(call.env.ANTIGRAVITY_CSRF_TOKEN, undefined);
-      assert.equal(call.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
-      assert.equal(call.env.AGY_POWERTOOLS_VERSION, undefined);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
 });
 

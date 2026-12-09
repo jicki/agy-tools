@@ -770,16 +770,6 @@ test('native-host manual dashboard refresh picks up recent databases', async () 
     assert.equal((await rpc('dashboard', { force: true })).requests.find(r => r.id === 'host-cli-1').source, 'cli');
     assert.equal((await rpc('quota.observe', quotaPayload)).estimates[0].observedRequests, 3);
 
-    assert.equal((await rpc('settings.set', { settings: { includeCliUsage: false } })).includeCliUsage, false);
-    const desktopOnly = await rpc('dashboard');
-    assert.deepEqual(desktopOnly.requests.map(r => r.source), ['app', 'app']);
-    const desktopEstimate = (await rpc('quota.observe', quotaPayload)).estimates[0];
-    assert.equal(desktopEstimate.observedRequests, 2);
-    assert.equal(desktopEstimate.estimateTokens, null);
-    const desktopSample = JSON.parse(readFileSync(join(dataDir, 'quota-samples.json'), 'utf8'))[0];
-    assert.equal(desktopSample.includeCli, false);
-    assert.deepEqual(desktopSample.checkpoints.map(cp => cp.observedRequests), [2]);
-
     await rpc('settings.reset');
     assert.equal((await rpc('dashboard')).requests.filter(r => r.source === 'cli').length, 1);
     assert.equal((await rpc('quota.observe', quotaPayload)).estimates[0].observedRequests, 3);

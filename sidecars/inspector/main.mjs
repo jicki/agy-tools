@@ -6,7 +6,7 @@ import { flushPendingAnalyticsWrites } from '../../lib/analytics.mjs';
 import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
-import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
+import { createSettingsStore } from '../../lib/settings.mjs';
 import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 
@@ -26,7 +26,6 @@ if (isDirectRun) {
   const paths = installationPaths();
   const settings = createSettingsStore(paths.data);
   const remoteSsh = isRemoteSshEnvironment();
-  let sidecarOrigin = '';
   let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false;
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
     dataDir: paths.data,
@@ -46,7 +45,6 @@ if (isDirectRun) {
   const stop = startNativeIntegration({
     parseSessionData,
     settings,
-    getSidecarOrigin: () => sidecarOrigin,
     dataDir: paths.data,
     home: paths.home,
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
@@ -65,17 +63,16 @@ if (isDirectRun) {
       missingPortPolls++;
       scheduleHealLaunchers();
       if (current.enabled !== false && missingPortPolls >= 2) {
-        if (process.platform === 'darwin' && current.macAutoRelaunch !== false) {
+        if (process.platform === 'darwin') {
           const autoRes = relaunchCoordinator.attemptMac({
-            enabled: current.enabled !== false,
-            macAutoRelaunch: current.macAutoRelaunch !== false
+            enabled: current.enabled !== false
           });
           if (autoRes.relaunched || autoRes.reason === 'already-attempted-session' || autoRes.reason === 'cooldown') return;
         }
         maybePromptPostUpdateRelaunch({
           dataDir: paths.data,
           installDir: paths.installed,
-          language: current.language || DEFAULT_SETTINGS.language,
+          language: 'zh-CN',
           home: paths.home
         });
       }
@@ -93,10 +90,8 @@ if (isDirectRun) {
         clientVersion: health.clientVersion || '',
         connected: Boolean(health.connected),
         enabled: current.enabled !== false,
-        language: current.language || DEFAULT_SETTINGS.language,
+        language: 'zh-CN',
         platform: process.platform,
-        macAutoRelaunch: current.macAutoRelaunch !== false,
-        officePreview: !remoteSsh && current.enabled !== false && current.officePreview === true,
         mode: remoteSsh ? 'ssh-remote' : 'local',
         manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home })
       };
@@ -107,14 +102,10 @@ if (isDirectRun) {
       return verifyRelaunchStarted(scheduled, { dataDir: paths.data });
     },
     onSetSettings: patch => {
-      const prev = settings.get();
       const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
-      const next = settings.set(nextPatch);
-      if ((prev.officePreview && !next.officePreview) || (prev.enabled && !next.enabled)) stop.disposeOfficePreview?.();
-      return next;
+      return settings.set(nextPatch);
     },
-    getAllowedWorkspaceRoots: () => remoteSsh ? [] : stop.getAllowedWorkspaceRoots(),
-    isOfficePreviewEnabled: () => !remoteSsh && Boolean(settings.get().enabled && settings.get().officePreview)
+    getAllowedWorkspaceRoots: () => remoteSsh ? [] : stop.getAllowedWorkspaceRoots()
   }).catch(() => async () => {});
   sidecarOrigin = closeWebUi.origin || '';
   const stopWithFlush = async opts => {

@@ -11,7 +11,7 @@ import {
   nativeSource,
   startNativeIntegration
 } from '../lib/native-host.mjs';
-import { createSettingsStore, SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
+import { createSettingsStore } from '../lib/settings.mjs';
 
 function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Antigravity', isBusy = () => false } = {}) {
   const listeners = new Set();

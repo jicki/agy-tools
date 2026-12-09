@@ -8,12 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { CDP_REPLY_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, buildSessionPayload, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
 
-import { DEFAULT_SETTINGS, exportSettingsPayload } from '../lib/settings.mjs';
 
 const origin = 'https://127.0.0.1:54999';
-const fileMethods = ['open', 'openWithList', 'openWith', 'reveal', 'copy', 'path', 'attach'];
-const pasteBinding = '__agyPowertoolsPasteHost';
-const pasteMethod = 'file.savePastedText';
 
 async function startHost(t, { evaluateProbe, evaluate, platform = process.platform, env = {}, settings = {}, translator, options = {} }) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-security-'));
@@ -43,7 +39,7 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
   const rpc = (method, uri = pathToFileURL(localFile).href, params = {}) => sendBinding('__agyPowertoolsHost', method, { uri, ...params });
   const host = startNativeIntegration({
     dataDir, portFile, platform, env, wsl: false,
-    settings: { get: () => ({ enabled: true, fileContextMenu: true, ...settings }) },
+    settings: { get: () => ({ enabled: true, ...settings }) },
     translator,
     parseSessionData: () => ({}),
     ...options,
@@ -145,7 +141,7 @@ test('local state sends settings changes with a new revision without reparsing',
   assert.equal((await state(updated.stateRev)).unchanged, true);
 });
 
-test('CDP retries the hub probe before installing its binding and preserves local attachment after navigation', async t => {
+test('CDP retries the hub probe before installing its binding and keeps the host RPC available after navigation', async t => {
   let probes = 0;
   let initialized = true;
   let earlyReply;
@@ -155,7 +151,7 @@ test('CDP retries the hub probe before installing its binding and preserves loca
       probes += 1;
       if (probes === 1) {
         initialContext = params.contextId;
-        earlyReply = await rpc('file.attach');
+        earlyReply = await rpc('settings.get');
         throw new Error('Execution context initializing');
       }
       const value = await runInNewContext(params.expression, {
@@ -173,19 +169,16 @@ test('CDP retries the hub probe before installing its binding and preserves loca
     'Page.getFrameTree', 'Runtime.enable', 'Runtime.evaluate', 'Runtime.evaluate', 'Runtime.evaluate', 'Runtime.addBinding'
   ]);
   assert.equal(state.calls[5].params.name, '__agyPowertoolsHost');
-  assert.equal(state.calls[6].method, 'Runtime.addBinding');
-  assert.equal(state.calls[6].params.name, pasteBinding);
+  assert.equal(state.calls.filter(call => call.method === 'Runtime.addBinding').length, 1);
   assert.equal(state.isClosed(), false);
-  assert.equal((await state.rpc('file.attach')).base64, Buffer.from('sample').toString('base64'));
+  assert.equal((await state.rpc('settings.get')).enabled, true);
 
   initialized = false;
   await state.navigate();
-  for (const method of fileMethods) {
-    assert.match((await state.rpc(`file.${method}`)).error, /正在识别文件所在的窗口/);
-  }
+  assert.equal((await state.rpc('settings.get')).enabled, true);
   initialized = true;
-  assert.equal((await state.rpc('file.path')).path, state.localFile);
-  assert.equal((await state.rpc('file.attach')).mode, 'media');
+  assert.equal((await state.rpc('settings.get')).enabled, true);
+  assert.equal((await state.rpc('file.path')).error, '不支持的操作');
 });
 
 test('CDP closes rejected or unavailable hub probes without binding or injection', async t => {
@@ -205,98 +198,6 @@ test('CDP closes rejected or unavailable hub probes without binding or injection
       assert.equal(await state.rpc('file.attach'), undefined);
     });
   }
-});
-
-test('SSH renderer or SSH host configuration blocks every local file RPC', async t => {
-  for (const windowSsh of [true, false]) {
-    await t.test(windowSsh ? 'renderer SSH' : 'host SSH', async sub => {
-      const { rpc, sendBinding } = await startHost(sub, {
-        platform: 'linux',
-        env: windowSsh ? {} : { SSH_CONNECTION: '127.0.0.1 12345 127.0.0.1 22' },
-        settings: { pasteCollapse: true },
-        evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: windowSsh ? 'ssh' : '' } } })
-      });
-      for (const method of ['open', 'openWith', 'reveal', 'copy']) {
-        assert.match((await rpc(`file.${method}`)).error, /SSH/);
-      }
-      assert.deepEqual(await rpc('file.openWithList'), { ok: true, sshUnsupported: true, apps: [] });
-      assert.match((await rpc('file.path', 'file:///remote/sample.png')).error, /SSH/);
-      const attachment = await rpc('file.attach', 'file:///remote/sample.png');
-      assert.match(attachment.error, /SSH/);
-      assert.equal(attachment.base64, undefined);
-      assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /SSH/);
-    });
-  }
-});
-
-test('The long-paste binding saves lossless files inside PowerTools data with the file menu disabled', async t => {
-  const settings = { fileContextMenu: false, pasteCollapse: true };
-  const { dataDir, localFile, sendBinding } = await startHost(t, {
-    settings,
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-  const bytes = Buffer.from('INFO 日志\r\n'.repeat(200_000));
-  const base64 = bytes.toString('base64');
-  assert.equal(await sendBinding('__agyPowertoolsHost', pasteMethod, { base64: 'dGVzdA==' }), undefined);
-  assert.equal(await sendBinding(pasteBinding, 'file.path', { uri: pathToFileURL(localFile).href }), undefined);
-  for (const invalid of ['', 'invalid!', 'YQ', 'YQ=\n', 'YR==', 'YWJ=']) {
-    assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: invalid })).error, /无效/);
-  }
-  const dir = join(dataDir, 'pasted-text');
-  const file = await sendBinding(pasteBinding, pasteMethod, { base64, path: localFile });
-  assert.equal(file.path, join(dir, file.name));
-  assert.equal(file.uri, pathToFileURL(file.path).href);
-  assert.equal(file.mode, 'mention');
-  assert.deepEqual(readdirSync(dir), [file.name]);
-  assert.deepEqual(readFileSync(file.path), bytes);
-  assert.equal(readFileSync(localFile, 'utf8'), 'sample');
-
-  settings.pasteCollapse = false;
-  assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /长文本粘贴已关闭/);
-});
-
-test('Saving pasted text prunes stale files and removes the oldest fresh files first when over budget', async t => {
-  const { dataDir, sendBinding } = await startHost(t, {
-    settings: { pasteCollapse: true },
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-  const dir = join(dataDir, 'pasted-text');
-  mkdirSync(dir);
-  const now = Date.now();
-  const day = 24 * 60 * 60 * 1000;
-  const fixtures = [
-    ['pasted-stale.txt', 15, 1],
-    ['pasted-older.txt', 2, 129 * 1024 * 1024],
-    ['pasted-recent.txt', 1, 128 * 1024 * 1024],
-    ['unrelated.txt', 15, 1]
-  ];
-  for (const [name, daysAgo, size] of fixtures) {
-    const path = join(dir, name);
-    writeFileSync(path, 'x');
-    truncateSync(path, size);
-    const timestamp = new Date(now - daysAgo * day);
-    utimesSync(path, timestamp, timestamp);
-  }
-  const linkedDir = join(dir, 'pasted-link.txt');
-  symlinkSync(dataDir, linkedDir, 'junction');
-
-  const file = await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' });
-  assert.deepEqual(readdirSync(dir).sort(), [file.name, 'pasted-link.txt', 'pasted-recent.txt', 'unrelated.txt'].sort());
-  assert.equal(readFileSync(file.path, 'utf8'), 'test');
-  assert.equal(readFileSync(join(linkedDir, 'Downloads sample.png'), 'utf8'), 'sample');
-});
-
-test('Saving pasted text rejects a linked destination directory', async t => {
-  const { dataDir, sendBinding } = await startHost(t, {
-    settings: { pasteCollapse: true },
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-  const target = join(dataDir, 'other-directory');
-  mkdirSync(target);
-  symlinkSync(target, join(dataDir, 'pasted-text'), 'junction');
-
-  assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /目录无效/);
-  assert.deepEqual(readdirSync(target), []);
 });
 
 test('Issue #264: buildSessionPayload computes multi-model breakdown while hiding single-model breakdown and aux calls', () => {
@@ -650,7 +551,7 @@ test('compactStateForRenderer strips turn tool payloads, bounds recent speed req
   assert.equal(withNullTimestamp.requestSummary.streamStallCount, 1);
 });
 
-test('startNativeIntegration compacts state RPC replies and serves turn.toolDetails on demand locally and rejects SSH windows', async t => {
+test('startNativeIntegration compacts state RPC replies and rejects SSH windows', async t => {
   const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-turn-tools-'));
   const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
@@ -661,14 +562,6 @@ test('startNativeIntegration compacts state RPC replies and serves turn.toolDeta
   });
 
   const cid = 'conv-lazy-tools';
-  const logs = join(appDataDir, 'brain', cid, '.system_generated', 'logs');
-  mkdirSync(logs, { recursive: true });
-  writeFileSync(join(logs, 'transcript.jsonl'), [
-    JSON.stringify({ step_index: 0, type: 'USER_INPUT', created_at: '2026-12-06T10:00:00Z', content: 'Check files' }),
-    JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-06T10:00:01Z', content: '', tool_calls: [{ name: 'read_file', args: { Path: '/repo/README.md' } }] }),
-    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'Created At: 2026-12-06T10:00:01Z\nCompleted At: 2026-12-06T10:00:02Z\nreadme text' }),
-    JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-12-06T10:00:03Z', content: 'Done' })
-  ].join('\n') + '\n');
 
   const { rpc } = await startHost(t, {
     evaluateProbe: () => ({ result: { value: { isHub: true } } }),
@@ -693,72 +586,17 @@ test('startNativeIntegration compacts state RPC replies and serves turn.toolDeta
   assert.equal(Object.hasOwn(stateRes.turns[0], 'toolGroups'), false);
   assert.equal(stateRes.requestSummary.totalCount, 0);
 
-  const details = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 0 });
-  assert.equal(details.ok, true);
-  assert.equal(details.toolCount, 1);
-  assert.equal(details.toolGroups.length, 1);
-  assert.equal(details.toolGroups[0].groupKey, 'reads');
-  assert.match(details.toolGroups[0].items[0].outputPreview, /readme text/);
-
-  const badId = await rpc('turn.toolDetails', undefined, { conversationId: '../bad', stepIndexStart: 0 });
-  assert.match(badId.error, /无效的会话 ID/);
-  const badStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: -5 });
-  assert.match(badStep.error, /无效的轮次起始索引/);
-  const nullStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: null });
-  assert.match(nullStep.error, /无效的轮次起始索引/);
-  const emptyStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: '' });
-  assert.match(emptyStep.error, /无效的轮次起始索引/);
-  const boolStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: false });
-  assert.match(boolStep.error, /无效的轮次起始索引/);
-  const floatStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 1.5 });
-  assert.match(floatStep.error, /无效的轮次起始索引/);
-
   const { rpc: sshRpc } = await startHost(t, {
     evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'dev-box' } } })
   });
   assert.match((await sshRpc('state', undefined, { conversationId: cid })).error, /SSH/);
-  assert.equal((await sshRpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 0 })).errorCode, 'SSH_UNSUPPORTED');
 });
 
-test('Issue #427: file.revealUri verifies local file existence and safety checks and blocks SSH or disabled menu', async t => {
-  const { rpc, localFile } = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-
-  const valid = await rpc('file.revealUri', `${pathToFileURL(localFile).href}#L12`);
-  assert.deepEqual(valid, {
-    ok: true,
-    path: localFile,
-    uri: pathToFileURL(localFile).href
-  });
-
-  const missing = await rpc('file.revealUri', pathToFileURL(`${localFile}.missing`).href);
-  assert.match(missing.error, /文件或文件夹不存在/);
-
-  const badProto = await rpc('file.revealUri', 'https://example.com/file.txt');
-  assert.match(badProto.error, /仅支持本地文件链接/);
-
-  const publicIp = await rpc('file.revealUri', 'file://8.8.8.8/share/file.txt');
-  assert.match(publicIp.error, /仅支持本机或局域网文件路径/);
-
-  const { rpc: sshRpc } = await startHost(t, {
-    platform: 'linux',
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh' } } })
-  });
-  assert.match((await sshRpc('file.revealUri')).error, /SSH/);
-
-  const { rpc: disabledRpc } = await startHost(t, {
-    settings: { fileContextMenu: false },
-    evaluateProbe: () => ({ result: { value: { isHub: true } } })
-  });
-  assert.match((await disabledRpc('file.revealUri')).error, /文件右键菜单已关闭/);
-});
-
-test('Issue #470: settings.set/reset/import broadcasts syncSettings to all Hub windows and updates Swarm new-document script', async t => {
+test('Issue #470: settings.set/reset broadcasts syncSettings to all Hub windows and updates Swarm new-document script', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-470-'));
   const portFile = join(dataDir, 'DevToolsActivePort');
   writeFileSync(portFile, '54999');
-  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, language: 'zh-CN', localizeHostUi: true }));
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, localizeHostUi: true }));
   const hub1Target = { id: 'hub-1', type: 'page', url: `${origin}/powertools`, title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-1' };
   const hub2Target = { id: 'hub-2', type: 'page', url: `${origin}/`, title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-2' };
   const swarmTarget = { id: 'swarm-1', type: 'iframe', url: 'plugin://swarm--swarm_board-1/index.html', title: 'Swarm', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/swarm-1' };
@@ -841,11 +679,11 @@ test('Issue #470: settings.set/reset/import broadcasts syncSettings to all Hub w
   // 1. settings.set updates hub-2 (on "/") via syncSettings AND replaces Swarm's Page.addScriptToEvaluateOnNewDocument
   hub2Evals.length = 0;
   swarmEvals.length = 0;
-  await rpcHub1('settings.set', { settings: { language: 'zh-CN', localizeHostUi: false } });
+  await rpcHub1('settings.set', { settings: { localizeHostUi: false } });
   await new Promise(r => setTimeout(r, 20));
 
   assert.ok(
-    hub2Evals.some(expr => expr.includes('globalThis.__agyPowertools?.syncSettings?.({"enabled":true,"language":"zh-CN","localizeHostUi":false})')),
+    hub2Evals.some(expr => expr.includes('globalThis.__agyPowertools?.syncSettings?.({"enabled":true,"localizeHostUi":false})')),
     'Second Hub window on "/" must receive syncSettings broadcast'
   );
   assert.ok(
@@ -862,26 +700,12 @@ test('Issue #470: settings.set/reset/import broadcasts syncSettings to all Hub w
   const prevSwarmId = swarmAddedScripts[1].identifier;
   await rpcHub1('settings.reset');
   await new Promise(r => setTimeout(r, 20));
-  const defaultLang = DEFAULT_SETTINGS.language;
+  const defaultLang = 'zh-CN';
   assert.ok(
-    hub2Evals.some(expr => expr.includes(`globalThis.__agyPowertools?.syncSettings?.(${JSON.stringify({ enabled: true, language: defaultLang, localizeHostUi: true })})`)),
+    hub2Evals.some(expr => expr.includes(`globalThis.__agyPowertools?.syncSettings?.(${JSON.stringify({ enabled: true, localizeHostUi: true })})`)),
     'settings.reset must broadcast restored localizeHostUi=true to second Hub window'
   );
   assert.equal(swarmAddedScripts.length, 3);
   assert.match(swarmAddedScripts[2].source, new RegExp(`globalThis\\.__agyLocalization\\?\\.apply\\(${JSON.stringify(defaultLang)},false\\)`));
   assert.ok(swarmRemovedScripts.includes(prevSwarmId));
-
-  // 3. settings.import with localizeHostUi=false broadcasts to hub-2 and updates Swarm's reload script
-  hub2Evals.length = 0;
-  const beforeImportSwarmId = swarmAddedScripts[2].identifier;
-  await rpcHub1('settings.import', { payload: exportSettingsPayload({ language: 'zh-CN', localizeHostUi: false }) });
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(
-    hub2Evals.some(expr => expr.includes('globalThis.__agyPowertools?.syncSettings?.({"enabled":true,"language":"zh-CN","localizeHostUi":false})')),
-    'settings.import must broadcast imported language + localizeHostUi to second Hub window'
-  );
-  assert.equal(swarmAddedScripts.length, 4);
-  assert.match(swarmAddedScripts[3].source, /"localizeHostUi":false/);
-  assert.match(swarmAddedScripts[3].source, /globalThis\.__agyLocalization\?\.apply\("en",false\)/);
-  assert.ok(swarmRemovedScripts.includes(beforeImportSwarmId));
 });

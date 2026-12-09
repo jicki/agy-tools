@@ -213,10 +213,7 @@ async function mountConversation({ bodyChildren, turns, fiberFor, language = 'zh
     },
     __agyInitialSettings: {
       enabled: true,
-      timing: true,
-      responseBranch: true,
-      turnMeta: true,
-      language
+      responseBranch: true
     },
     __agyPowertoolsHost(raw) {
       const req = JSON.parse(raw);
@@ -226,10 +223,7 @@ async function mountConversation({ bodyChildren, turns, fiberFor, language = 'zh
         if (req.method === 'settings.get') {
           receive(req.id, {
             enabled: true,
-            timing: true,
-            responseBranch: true,
-            turnMeta: true,
-            language
+            responseBranch: true
           });
         } else if (req.method === 'state') {
           receive(req.id, {
@@ -534,27 +528,4 @@ test('guards prevent leaking into sibling turns, [data-markdown-root] code-block
   assert.equal(composerBtns.querySelectorAll('[data-agy-powertools-root="response-actions"]').length, 0);
   assert.equal(composerBtns.querySelectorAll('[data-agy-powertools-root="turn-meta"]').length, 0);
   soloEnv.dispose();
-});
-
-test('Vietnamese WORKED_RE ("Đã xử lý") and UPDATES_RE ("cập nhật") match in-place worked-for collapsible label', async () => {
-  const turn = createEl('div', { 'data-turn-content': '' });
-  const response = createEl('div', { 'data-testid': 'agent-response' });
-  const workedBtn = createEl('button', { 'data-testid': 'worked-for-collapsible' });
-  const mainSpan = createEl('span', {}, 'Đã xử lý 12s');
-  const updSpan = createEl('span', {}, '3 cập nhật');
-  workedBtn.append(mainSpan, updSpan);
-  response.append(workedBtn);
-  turn.append(response);
-
-  const env = await mountConversation({
-    bodyChildren: [turn],
-    turns: [makeTurn(1, 1, 5)],
-    fiberFor: el => el === response ? responseFiber(1) : null,
-    language: 'zh-CN'
-  });
-
-  assert.equal(mainSpan.textContent, '用时 12秒 3 条进度');
-  assert.equal(updSpan.textContent, '');
-  assert.doesNotMatch(mainSpan.textContent, /[\u00b7\u2022\u2027\u30fb]/);
-  env.dispose();
 });
