@@ -7,9 +7,6 @@ import vm from 'node:vm';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { buildBurnCurveSparkline, formatBurnSpan } from '../lib/account-helpers.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/;
 
@@ -86,7 +83,6 @@ function createQuotaPanelHarness({
     URL,
     innerWidth: 1280,
     innerHeight: 800,
-    __agyToZhTw: toZhTw,
     window: { addEventListener() {}, removeEventListener() {} },
     location: { pathname: '/' },
     document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null },

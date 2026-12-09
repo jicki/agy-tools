@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { summarizeRequests } from '../lib/dashboard.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/;
 const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
@@ -80,7 +77,6 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
   };
 
   const lang = opts.language || 'zh-CN';
-  const pack = getLocalePack(lang);
   const context = vm.createContext({
     React,
     URL,
@@ -100,8 +96,6 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     Symbol,
     NodeFilter: { SHOW_TEXT: 4 },
     MutationObserver: class { observe() {} disconnect() {} },
-    __agyToZhTw: toZhTw,
-    __agyLocalePack: pack || undefined,
     __agyInitialSettings: { language: lang },
     location: { pathname: '/' },
     document: doc,
@@ -751,8 +745,6 @@ test('ProjectUsage calls useState hooks before checking D.summarizeProjects avai
     React, URL, Date, Intl, Math, Number, String, Array, Map, Set, Object, JSON, Promise, Error, RegExp, Symbol,
     NodeFilter: { SHOW_TEXT: 4 },
     MutationObserver: class { observe() {} disconnect() {} },
-    __agyToZhTw: toZhTw,
-    __agyLocalePack: getLocalePack('en') || undefined,
     __agyInitialSettings: { language: 'en' },
     location: { pathname: '/' },
     document: { nodeType: 9, hidden: false, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [], createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null, addEventListener() {}, removeEventListener() {} },

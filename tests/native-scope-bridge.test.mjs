@@ -8,28 +8,42 @@ import { exportClosedBundleScope, installClosedBundleHooks } from '../lib/native
 
 const bindingsSource = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
 
+const INSPECTOR_READY = '__agyInspectReady__';
+
 async function launchInspectChild(script) {
-  const child = spawn(process.execPath, ['--inspect=0', '-e', script], {
+  // Node >= 25 accepts the CDP websocket and can evaluate expressions before the
+  // `-e` script has started, so waiting only for the printed ws:// URL races the
+  // script and sees an empty global scope. The child appends a readiness marker
+  // after the script's own statements; both signals are polled until they appear.
+  const child = spawn(process.execPath, ['--inspect=0', '-e', `${script}\n;process.stderr.write(${JSON.stringify(`${INSPECTOR_READY}\n`)});`], {
     stdio: ['ignore', 'pipe', 'pipe']
   });
+  const output = { stdout: '', stderr: '' };
   const wsUrl = await new Promise((resolve, reject) => {
-    let stderr = '';
+    let settled = false;
+    let poll = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      fn(value);
+    };
+    const check = () => {
+      const combined = `${output.stdout}\n${output.stderr}`;
+      if (!combined.includes(INSPECTOR_READY)) return;
+      const m = combined.match(/ws:\/\/127\.0\.0\.1:\d+\/[^\s]+/);
+      if (m) finish(resolve, m[0]);
+    };
     const timer = setTimeout(() => {
       try { child.kill(); } catch {}
-      reject(new Error(`Timed out waiting for inspector URL: ${stderr}`));
+      finish(reject, new Error(`Timed out waiting for inspector URL: ${output.stderr}${output.stdout}`));
     }, 10000);
-    child.stderr.on('data', chunk => {
-      stderr += chunk.toString();
-      const m = stderr.match(/ws:\/\/127\.0\.0\.1:\d+\/[^\s]+/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[0]);
-      }
-    });
-    child.on('exit', code => {
-      clearTimeout(timer);
-      reject(new Error(`Inspector child exited (${code}): ${stderr}`));
-    });
+    poll = setInterval(check, 10);
+    child.stderr.on('data', chunk => { output.stderr += chunk.toString(); check(); });
+    child.stdout.on('data', chunk => { output.stdout += chunk.toString(); check(); });
+    child.once('error', err => finish(reject, err));
+    child.on('exit', code => finish(reject, new Error(`Inspector child exited (${code}): ${output.stderr}${output.stdout}`)));
   });
   const client = await connectCdp(wsUrl);
   return {

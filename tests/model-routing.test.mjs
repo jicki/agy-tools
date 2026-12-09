@@ -12,9 +12,6 @@ import {
   summarizeResponseModels
 } from '../lib/dashboard.mjs';
 import { nativeSource, buildSessionPayload } from '../lib/native-host.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 function encodeVarint(value) {
   const bytes = [];

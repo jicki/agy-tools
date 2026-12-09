@@ -8,9 +8,6 @@ import vm from 'node:vm';
 import { renderAuxPaneHtml, startSidecarWebUi } from '../lib/sidecar-ui.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
 import { scheduleRelaunchWithDebugPort } from '../lib/launcher.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/u;
 
@@ -149,15 +146,23 @@ test('Paused sidecar card can re-enable agy-tools and reveal restart without a d
 });
 
 test('renderAuxPaneHtml includes relaunchBlocked copy across the tested languages and preserves blocked/timeout feedback across healthy polls', async () => {
-  for (const lang of SUPPORTED_LANGUAGES) {
+  for (const lang of ['zh-CN', 'en']) {
     const html = renderAuxPaneHtml({ version: '2.18.0', language: lang });
     assert.ok(html.includes('relaunchBlocked'), `${lang} HTML missing relaunchBlocked`);
-    const pack = getLocalePack(lang);
-    if (pack) {
-      assert.ok(pack.sidecar?.relaunchBlocked?.trim(), `${lang} pack missing sidecar.relaunchBlocked`);
-      assert.doesNotMatch(pack.sidecar.relaunchBlocked, FORBIDDEN_DOTS, `${lang} sidecar.relaunchBlocked has forbidden dot`);
-      assert.ok(html.includes(JSON.stringify(pack.sidecar.relaunchBlocked)), `${lang} HTML should embed localized relaunchBlocked`);
-    }
+    const sb = createSidecarDomSandbox(html, {
+      fetchImpl: async url => {
+        if (String(url).startsWith('/api/status')) return { ok: true, json: async () => ({ healthy: false, enabled: true, language: lang }) };
+        if (String(url).startsWith('/api/relaunch')) return { ok: true, json: async () => ({ ok: true, scheduled: false, manualRestartRequired: true, reason: 'relaunch-blocked' }) };
+        return { ok: true, json: async () => ({}) };
+      }
+    });
+    await new Promise(r => setImmediate(r));
+    const feedback = sb.elements.get('feedback');
+    await sb.elements.get('relaunch-btn').trigger('click');
+    assert.equal(feedback.hidden, false, `${lang} relaunchBlocked feedback must be visible`);
+    const expected = lang === 'en' ? 'blocked by security software' : '安全软件拦截';
+    assert.ok(feedback.textContent.includes(expected), `${lang} relaunchBlocked copy should be "${expected}", got "${feedback.textContent}"`);
+    assert.doesNotMatch(feedback.textContent, FORBIDDEN_DOTS, `${lang} relaunchBlocked copy has forbidden dot`);
   }
 
   // Case 1: relaunch-blocked -> shows relaunchBlocked + manual command immediately

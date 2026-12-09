@@ -4,9 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { resolveCurrentAccount } from '../lib/account-helpers.mjs';
 import { sendHostReply } from '../lib/native-host.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const source = `${fontsCode}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
@@ -828,6 +825,77 @@ test('loadDashboard returns local dashboard immediately without blocking on slow
   assert.equal(p.context.__agyPowertools.dashboard.requests[0].id, 'local-fast-1');
   resolveQuota?.({ response: { groups: [] } });
   p.context.__agyPowertools.dispose();
+});
+
+test('account refresh keeps only the newest concurrent response and drops late or post-dispose replies', async () => {
+  const p = page(true);
+  let capturedEnv = null;
+  let fakeNow = 1_795_600_000_000;
+  const quotaResolvers = [];
+  const quotaCalls = [];
+  p.context.Date = class extends Date { static now() { return fakeNow; } };
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alice@example.com' });
+  p.context.__agyNativeAdapter.service = () => ({
+    retrieveUserQuotaSummary: opts => {
+      quotaCalls.push({ ...opts });
+      return new Promise(resolve => quotaResolvers.push(resolve));
+    }
+  });
+  p.context.__agyPanels = env => {
+    capturedEnv = env;
+    return { Page: () => null, Sidebar: () => null, dispose() {} };
+  };
+  p.context.__agyInitialSettings = { enabled: true };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { enabled: true });
+      else p.context.__agyPowertoolsReceive(req.id, req.method === 'dashboard' ? { requests: [], errors: [] } : {});
+    });
+  };
+  const flush = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+  const quotaReply = fraction => ({ response: { groups: [{ displayName: 'Gemini Models', buckets: [{ remainingFraction: fraction }] }] } });
+
+  vm.runInContext(source, p.context);
+  await flush();
+
+  // Two forced refreshes 31s apart (past the manual-force cooldown) so both requests stay in flight.
+  void capturedEnv.loadDashboard(true);
+  await flush();
+  const slow = quotaResolvers.at(-1);
+
+  fakeNow += 31_000;
+  const fastAt = fakeNow;
+  void capturedEnv.loadDashboard(true);
+  await flush();
+  const fast = quotaResolvers.at(-1);
+  assert.notEqual(fast, slow, 'expected a second concurrent quota request');
+  assert.ok(quotaCalls.length >= 2, 'expected at least two quota requests');
+
+  // The second request resolves first and must be adopted.
+  fast(quotaReply(0.8));
+  await flush();
+  assert.equal(capturedEnv.account()?.groups?.[0]?.buckets?.[0]?.remainingFraction, 0.8);
+  assert.equal(capturedEnv.accountFetchedAt(), fastAt);
+
+  // The first request resolves last and must be discarded by stale().
+  slow(quotaReply(0.2));
+  await flush();
+  assert.equal(capturedEnv.account()?.groups?.[0]?.buckets?.[0]?.remainingFraction, 0.8, 'late response from the superseded request must not overwrite the newest snapshot');
+  assert.equal(capturedEnv.accountFetchedAt(), fastAt, 'late response must not overwrite fetchedAt');
+
+  // A response that arrives after dispose is discarded even when no newer request exists.
+  fakeNow += 31_000;
+  void capturedEnv.loadDashboard(true);
+  await flush();
+  const afterDispose = quotaResolvers.at(-1);
+  assert.notEqual(afterDispose, fast);
+  p.context.__agyPowertools.dispose();
+  afterDispose(quotaReply(0.05));
+  await flush();
+  assert.equal(capturedEnv.account()?.groups?.[0]?.buckets?.[0]?.remainingFraction, 0.8, 'response resolving after dispose must be dropped');
+  assert.equal(capturedEnv.accountFetchedAt(), fastAt, 'disposed response must not overwrite fetchedAt');
 });
 
 test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, clamps viewport, and cleans up on dispose', () => {
@@ -2059,7 +2127,6 @@ test('overview native title tooltips preserve original English key, restore and 
     React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
     ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
     HC: () => null,
-    __agyToZhTw: toZhTw,
     __agyPanels: value => { env = value; return { dispose() {} }; },
     __agyInitialSettings: { ...stored },
     __agyNativeAdapter: {
@@ -2503,7 +2570,6 @@ test('PR #102: native-host guards quota attribution', async () => {
 test('duration carries >= 1h and tokens carry >= 1e9 to B across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-fmt';
-  p.context.__agyToZhTw = toZhTw;
   let capturedEnv = null;
   const renderedByKind = new Map();
   p.context.React = {
@@ -3995,7 +4061,6 @@ test('Overview model statistics table displays Avg TTFT column after Cache hit w
     location: { pathname: '/agy-tools' },
     setTimeout: () => 1,
     clearTimeout() {},
-    __agyToZhTw: toZhTw,
     React: {
       Fragment: Symbol('Fragment'),
       createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
@@ -4904,7 +4969,6 @@ test('Conversation context menu injects Branch Conversation before Split, omits 
   p.context.__agyNativeAdapter.wrap = el => el;
   p.context.__agyNativeAdapter.installPage = () => true;
   p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-282';
-  p.context.__agyToZhTw = toZhTw;
 
   let currentSettings = { enabled: true, responseBranch: true, contextRing: true, speedStats: true, language: 'zh-CN' };
   let envRef = null;

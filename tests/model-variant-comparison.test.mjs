@@ -4,9 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { summarizeModelVariants } from '../lib/dashboard.mjs';
 import { nativeSource } from '../lib/native-host.mjs';
-const getLocalePack = () => null;
-const toZhTw = s => s;
-const SUPPORTED_LANGUAGES = ['zh-CN'];
 
 test('summarizeModelVariants omits single-variant models even when unrecorded historical rows exist', () => {
   const rows = [
@@ -148,7 +145,6 @@ test('Overview Model statistics renders collapsible variant sub-rows, guards key
     React, URL, Date, Intl, Math, Number, String, Array, Map, Set, Object, JSON, Promise, Error, RegExp, Symbol,
     NodeFilter: { SHOW_TEXT: 4 },
     MutationObserver: class { observe() {} disconnect() {} },
-    __agyToZhTw: toZhTw,
     __agyInitialSettings: { language: 'zh-CN' },
     location: { pathname: '/' },
     document: { nodeType: 9, hidden: false, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [], createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null, addEventListener() {}, removeEventListener() {} },
