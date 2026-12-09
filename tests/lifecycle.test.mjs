@@ -35,7 +35,7 @@ test('install replaces obsolete files, preserves settings and other plugins, and
   const s=sandbox();try{
     await installPlugin({bundle:older,home:s.home,stop});mkdirSync(s.paths.data,{recursive:true});const settings='{"language":"zh-CN","contextLimit":1000000}';writeFileSync(join(s.paths.data,'settings.json'),settings);writeFileSync(join(s.paths.installed,'obsolete.txt'),'old');
     const result=await installPlugin({bundle:original,home:s.home,stop});assert.equal(result.version,original.version);assert.ok(existsSync(join(result.backup,'obsolete.txt')));assert.equal(existsSync(join(s.paths.installed,'obsolete.txt')),false);assert.equal(readFileSync(join(s.paths.data,'settings.json'),'utf8'),settings);
-    for (const reqLibFile of ['native-motion.mjs','office-preview.mjs','local-html-preview.mjs','office-preview-vendor.js','native-office-preview.js','sidecar-office-ui.mjs']) {
+    for (const reqLibFile of ['native-host.mjs','native-ui.js','native-i18n.js','native-panels.js','native-fonts.js']) {
       assert.equal(existsSync(join(s.paths.installed,'lib',reqLibFile)),true,`expected installed lib/${reqLibFile}`);
     }
     const config=JSON.parse(readFileSync(s.paths.config));assert.deepEqual(config.plugins.other,{enabled:true});assert.equal(config.userSettings.language,'zh-CN');assert.equal(config.plugins['agy-tools'].enabled,true);
@@ -137,7 +137,7 @@ test('Windows occupied working directories use verified file replacement and ret
 
 
 test('packaged README files strip remote badge images for Antigravity plugin overview',()=>{
-  for(const name of ['README.md','README_EN.md']){
+  for(const name of ['README.md']){
     const entry=original.files.find(file=>file.path===name);
     assert.ok(entry);
     const text=Buffer.from(entry.data,'base64').toString('utf8');
@@ -170,25 +170,11 @@ test('package excludes docs/images screenshots and waitForRuntime accepts booted
   }
 });
 
-test('release includes locale modules, Beta AI runtime files, static Windows relaunch scripts, and omits localized repository guides', () => {
+test('release keeps atomic-fs and launch-macos, and omits retired modules, docs, tests and skills', () => {
   const names = new Set(original.files.map(file=>file.path));
-  for (const lang of ['index','fr','ja','ko','de','es','ru','vi','pt-BR','tr','th']) assert.ok(names.has(`lib/locales/${lang}.mjs`));
-  {
-    const strippedTh = structuredClone(original);
-    strippedTh.files = strippedTh.files.filter(f => f.path !== 'lib/locales/th.mjs');
-    assert.throws(() => validatePackage(strippedTh), /缺少必要文件/);
-  }
   assert.ok(names.has('lib/atomic-fs.mjs'));
-  assert.ok(names.has('lib/custom-css-themes.mjs'));
-  for (const betaFile of ['lib/custom-css-themes.mjs','lib/native-motion.mjs','lib/ai-provider.mjs','lib/model-context.mjs','lib/external-compaction.mjs','lib/translator.mjs','lib/intent-predictor.mjs','lib/native-beta-ai.js']) {
-    assert.ok(names.has(betaFile), `missing required Beta file ${betaFile}`);
-    const stripped = structuredClone(original);
-    stripped.files = stripped.files.filter(f => f.path !== betaFile);
-    assert.throws(() => validatePackage(stripped), /缺少必要文件/);
-  }
-  assert.ok(names.has('scripts/relaunch-antigravity.cmd'));
-  assert.equal(names.has('scripts/relaunch-antigravity.vbs'), false);
-  assert.equal([...names].some(name => name.endsWith('.vbs')), false);
+  for (const retired of ['hooks.json','mcp_config.json','skills/branch-session/SKILL.md','lib/worker-process.mjs','lib/translator.mjs','lib/office-preview.mjs','lib/ai-provider.mjs','README_EN.md']) assert.equal(names.has(retired), false, retired);
+  assert.equal([...names].some(name => /^(tests|docs|skills)\//.test(name)), false);
   assert.ok(names.has('scripts/launch-macos.mjs'));
   assert.ok(![...names].some(name=>/^docs\/README_/.test(name)));
 });
@@ -471,7 +457,7 @@ test('cross-version package validation allows future top-level entries and retir
 
     // Cross-version mode accepts retired internal modules while strict mode still enforces them
     const refactoredBundle = structuredClone(futureBundle);
-    refactoredBundle.files = refactoredBundle.files.filter(f => f.path !== 'lib/translator.mjs');
+    refactoredBundle.files = refactoredBundle.files.filter(f => f.path !== 'lib/native-i18n.js');
     assert.throws(() => validatePackage(refactoredBundle, newer.version), /缺少必要文件/);
     assert.doesNotThrow(() => validatePackage(refactoredBundle, newer.version, { crossVersion: true }));
 
