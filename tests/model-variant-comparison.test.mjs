@@ -88,7 +88,7 @@ test('nativeSource exposes summarizeModelVariants', () => {
 });
 
 test('Overview Model statistics renders collapsible variant sub-rows, guards keyboard focus, and drills down with exact variant filtering', () => {
-  const panelsCode = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8')}`;
+  const panelsCode = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8')}`;
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');

@@ -124,7 +124,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 ### 4.4 字号
 
 - 新增设置 `fontSize`，整数 12–18，默认 15，单位 px。
-- 实现：注入根级自定义属性 `--agy-font-size`，由插件样式表作用于聊天正文、侧栏与面板；代码块与 Markdown 内元素用 `em` 派生，随基准缩放。
+- 实现：注入根级自定义属性 `--agy-font-size`，由插件样式表作用于聊天正文、用户输入与侧栏会话行；代码块与 Markdown 内元素随基准缩放。实测 12/15/18px 三档下侧栏行高 32/34.5/39、垂直居中误差 0、无裁切。
 - 内置终端与 `xterm` 容器不缩放；宿主 chrome（标题栏、标签栏）不缩放，避免撑破原生布局。
 - 设置变更即时生效，不需要重启或刷新。
 - 上游的 `customFont` / `customFontWeight`（字体家族与字重选择器）删除，`--agy-font-size` 留在 `native-fonts.js` 的样式基底里。
