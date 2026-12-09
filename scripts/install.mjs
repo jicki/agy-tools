@@ -11,7 +11,7 @@ try{
   const result=await installPlugin({source:resolve(dirname(fileURLToPath(import.meta.url)),'..'),home:homeIndex>=0?args[homeIndex+1]:undefined});
   if(args.includes('--json'))console.log(JSON.stringify(result));
   else{
-    console.log(`已安装 Agy Powertools ${result.version}`);
+    console.log(`已安装 agy-tools ${result.version}`);
     console.log('请重新打开 Antigravity，安装过程中没有关闭客户端。');
     if(result.sidecarNodeWarning){
       console.log(`警告：${result.sidecarNodeWarning}`);

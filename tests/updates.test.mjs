@@ -138,7 +138,7 @@ test('autoCheck retries an unavailable installer after 15 minutes and caches rec
 test('checkForUpdates falls back to GitHub web redirect and .sha256 verification on 403/429 without auth', async () => {
   const options = { currentVersion: '2.16.3', project: { githubUrl: 'https://github.com/owner/repo' } };
   const digest = 'b'.repeat(64);
-  const pkg = 'agy-powertools-v2.17.1.bundle.gz';
+  const pkg = 'agy-tools-v2.17.1.bundle.gz';
   const calls = [];
   const timeouts = [];
   const res = await checkForUpdates({
@@ -197,7 +197,7 @@ test('checkForUpdates falls back to GitHub web redirect and .sha256 verification
 });
 
 test('asset probes retry rejected HEAD requests with a ranged GET and validate every download URL', async t => {
-  const pkg = 'agy-powertools-v2.17.1.bundle.gz';
+  const pkg = 'agy-tools-v2.17.1.bundle.gz';
   const asset = `https://github.com/owner/repo/releases/download/v2.17.1/${pkg}`;
   const storage = 'https://release-assets.githubusercontent.com/bundle';
   for (const scenario of [
@@ -257,7 +257,7 @@ test('asset probes retry rejected HEAD requests with a ranged GET and validate e
 test('web fallback enforces origin, tag, checksum, and transient-error guards', async () => {
   const options = { currentVersion: '2.16.3', project: { githubUrl: 'https://github.com/owner/repo' } };
   const digest = 'c'.repeat(64);
-  const pkg = 'agy-powertools-v2.17.1.bundle.gz';
+  const pkg = 'agy-tools-v2.17.1.bundle.gz';
 
   for (const badLoc of ['https://evil.example/owner/repo/releases/tag/v2.17.1', 'https://github.com/other/repo/releases/tag/v2.17.1', 'https://github.com/owner/repo/releases/tag/v2.17.1?q=1']) {
     const res = await checkForUpdates({
@@ -349,7 +349,7 @@ test('web fallback enforces origin, tag, checksum, and transient-error guards', 
 test('beta channel falls back to releases.atom on 403/429, picks highest semver tag, and verifies .sha256 + bundle', async () => {
   const options = { currentVersion: '2.20.0-beta.10', channel: 'beta', project: { githubUrl: 'https://github.com/owner/repo' } };
   const digest = 'd'.repeat(64);
-  const betaPkg = 'agy-powertools-v2.20.0-beta.20.bundle.gz';
+  const betaPkg = 'agy-tools-v2.20.0-beta.20.bundle.gz';
   const atomXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<feed xmlns="http://www.w3.org/2005/Atom">',
@@ -419,7 +419,7 @@ test('beta channel falls back to releases.atom on 403/429, picks highest semver 
   }
 
   // Higher stable release in releases.atom outranks prereleases and clears prerelease flag
-  const stablePkg = 'agy-powertools-v2.20.0.bundle.gz';
+  const stablePkg = 'agy-tools-v2.20.0.bundle.gz';
   const stableFeed = atomXml.replace('</feed>', '  <entry><link rel="alternate" href="https://github.com/owner/repo/releases/tag/v2.20.0"/></entry>\n</feed>');
   const stableRes = await checkForUpdates({
     ...options,
@@ -486,7 +486,7 @@ test('beta channel releases.atom returns current for equal/older tags and no-rel
 test('beta channel releases.atom ignores foreign URLs, rejects redirects/oversized/transient errors, and handles missing checksums', async () => {
   const options = { currentVersion: '2.20.0-beta.10', channel: 'beta', project: { githubUrl: 'https://github.com/owner/repo' } };
   const digest = 'e'.repeat(64);
-  const pkg = 'agy-powertools-v2.20.0-beta.20.bundle.gz';
+  const pkg = 'agy-tools-v2.20.0-beta.20.bundle.gz';
 
   // 1. Foreign repo, untrusted host, port/credentials, query/hash, traversal, and CDATA-wrapped links are ignored
   const foreignOnlyFeed = [
@@ -986,7 +986,7 @@ test('an update rolls back when the renderer is healthy but the candidate sideca
   assert.equal(verifyRenderer.mock.callCount(), 1);
   assert.equal((await updateStatus(home)).status, 'rolled-back');
   assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, previous.version);
-  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, true);
+  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-tools'].enabled, true);
   assert.equal(existsSync(job), false);
 });
 
@@ -1438,7 +1438,7 @@ test('worker waits for a matching grant and checks that it owns the lock before 
 test('failed Windows handoff leaves the registration enabled and releases the update lock', { skip: process.platform !== 'win32' }, async t => {
   const { home, paths } = workerFixture(t);
   rmSync(join(paths.data, 'update.lock'));
-  const registration = { plugins: { 'agy-powertools': { enabled: true } } };
+  const registration = { plugins: { 'agy-tools': { enabled: true } } };
   atomicJson(paths.config, registration);
   const version = '2.17.1';
   const releaseBase = `https://github.com/owner/repo/releases/download/v${version}/`;
@@ -1471,9 +1471,9 @@ test('failed Windows handoff leaves the registration enabled and releases the up
 
 test('status restores the prior registration and installation after the installer dies while disabled', async t => {
   const { home, paths } = workerFixture(t);
-  const registration = { plugins: { 'agy-powertools': { enabled: true, extra: 'kept' }, other: { enabled: false } } };
+  const registration = { plugins: { 'agy-tools': { enabled: true, extra: 'kept' }, other: { enabled: false } } };
   atomicJson(paths.config, registration);
-  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: '2.16.3' });
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-tools', version: '2.16.3' });
   atomicJson(join(paths.data, 'update-state.json'), { status: 'installing', version: '2.17.1', at: Date.now() });
   const lifecycleUrl = new URL('../lib/lifecycle.mjs', import.meta.url).href;
   const source = fileURLToPath(new URL('../', import.meta.url));
@@ -1483,7 +1483,7 @@ test('status restores the prior registration and installation after the installe
       recoverOnInterrupt: true, stop: () => process.exit(71) });
   `], { encoding: 'utf8', windowsHide: true });
   assert.equal(interrupted.status, 71, interrupted.stderr);
-  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, false);
+  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-tools'].enabled, false);
   const markerPath = join(paths.data, 'install-recovery.json');
   const { id } = JSON.parse(readFileSync(markerPath, 'utf8'));
   assert.match(id, /^[0-9a-f-]{36}$/);

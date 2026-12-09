@@ -1,0 +1,5 @@
+agy-tools
+
+本仓库是 WhiteBr1ck/agy-powertools（MIT）v2.20.0 的裁剪分支，仅保留界面汉化、上下文与用量监控、
+会话分支与字号设置，并移除了全部出站网络功能。原始版权归 WhiteBr1ck 及贡献者所有，
+完整许可条款见 LICENSE。

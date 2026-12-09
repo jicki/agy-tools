@@ -52,7 +52,7 @@ test('stable skips previews and only upgrades a beta installation once stable ca
 });
 
 test('beta chooses the highest valid published version with its own notes and verified asset', async () => {
-  const name = 'agy-powertools-v2.20.0-beta.10.bundle.gz';
+  const name = 'agy-tools-v2.20.0-beta.10.bundle.gz';
   const list = [
     { tag_name: 'v9.0.0', draft: true }, { tag_name: 'v8.0.0-01' }, null,
     { tag_name: 'v2.20.0-beta.10', prerelease: true, body: 'preview notes',

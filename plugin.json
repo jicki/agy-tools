@@ -1,6 +1,6 @@
 {
-  "name": "agy-powertools",
-  "displayName": "Agy Powertools",
+  "name": "agy-tools",
+  "displayName": "agy-tools",
   "version": "2.20.0",
   "description": "Native UI enhancements, Codex-style stage updates and compact layout, session branching, context telemetry, and usage dashboard for Antigravity 2.0.",
   "logo": "assets/logo.svg",

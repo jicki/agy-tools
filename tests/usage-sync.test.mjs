@@ -95,7 +95,7 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
   try {
     const sharedSyncDir = join(root, 'shared-nas-sync');
     const pc1AppDir = join(root, 'pc1', '.gemini', 'antigravity');
-    const pc1DataDir = join(pc1AppDir, 'plugin_data', 'agy-powertools');
+    const pc1DataDir = join(pc1AppDir, 'plugin_data', 'agy-tools');
     const pc2DataDir = join(root, 'pc2', 'plugin_data');
     mkdirSync(sharedSyncDir, { recursive: true });
     mkdirSync(pc1DataDir, { recursive: true });
@@ -466,7 +466,7 @@ test('scripts/sync.mjs CLI supports init, set-dir, add-ssh, remove-ssh, sync, st
     assert.equal(exportRes.payload.localRequestCount, 1);
 
     // Multi-account mode enabled in settings must prevent CLI sync from stamping fallback email on unattributed requests
-    const dataDir = join(appDataDir, 'plugin_data', 'agy-powertools');
+    const dataDir = join(appDataDir, 'plugin_data', 'agy-tools');
     const cliDataDir = join(root, 'custom-cli-profile');
     seedConversationDb(cliDataDir, 'cli-session', {
       requestId: 'req-agy-cli', model: 'Gemini 4 Flash', inTok: 100, cacheTok: 0, outTok: 20,

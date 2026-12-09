@@ -4,23 +4,23 @@
     "main.mjs"
   ],
   "env": {
-    "AGY_POWERTOOLS_VERSION": "2.20.0",
+    "AGY_TOOLS_VERSION": "2.20.0",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",
-  "display_name": "Powertools",
+  "display_name": "agy-tools",
   "description": "Native context telemetry, full conversation forks, and turn completion timestamps.",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
   },
   "ui_config": {
-    "display_name": "Powertools",
+    "display_name": "agy-tools",
     "views": [
       {
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "title": "Powertools"
+        "title": "agy-tools"
       }
     ]
   }
