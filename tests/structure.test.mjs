@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,4 +27,68 @@ test('生命周期路径指向 agy-tools 目录', async () => {
 
 test('sidecar 版本环境变量改名为 AGY_TOOLS_VERSION', () => {
   assert.ok(read('sidecars/inspector/sidecar.json').includes('AGY_TOOLS_VERSION'));
+});
+
+test('设置项收敛为 12 个键', async () => {
+  const { DEFAULT_SETTINGS } = await import('../lib/settings.mjs');
+  assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
+    'compact', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
+    'localizeHostUi', 'overviewQuota', 'pinOverview', 'progress',
+    'quickOverview', 'responseBranch', 'speedStats',
+  ]);
+});
+
+test('多语言包目录已删除', () => {
+  assert.equal(existsSync(join(root, 'lib', 'locales')), false);
+  assert.equal(existsSync(join(root, 'lib', 'zh-tw.mjs')), false);
+});
+
+test('注入拼接表只引用存在的文件', async () => {
+  const host = read('lib/native-host.mjs');
+  const names = [...host.matchAll(/readFileSync\(join\(dir,\s*'([^']+)'\)/g)].map(m => m[1]);
+  assert.ok(names.length > 0, '未解析到注入文件列表');
+  for (const name of names) {
+    assert.ok(existsSync(join(root, 'lib', name)), `注入文件缺失: ${name}`);
+  }
+});
+
+test('打包必需清单全部存在', async () => {
+  const source = read('lib/package.mjs');
+  const block = source.slice(source.indexOf('const required='), source.indexOf('const runtimeScripts='));
+  const names = [...block.matchAll(/'([^']+)'/g)].map(m => m[1]);
+  for (const name of names) {
+    assert.ok(existsSync(join(root, name)), `必需文件缺失: ${name}`);
+  }
+});
+
+test('lib 与 scripts 不含出站端点', () => {
+  const walk = dir => {
+    const out = [];
+    const visit = current => {
+      for (const entry of readdirSync(join(root, current), { withFileTypes: true })) {
+        const rel = join(current, entry.name);
+        if (entry.isDirectory()) visit(rel);
+        else if (/\.(mjs|js)$/.test(entry.name)) out.push(rel);
+      }
+    };
+    visit(dir);
+    return out;
+  };
+  const offenders = [];
+  for (const file of [...walk('lib'), ...walk('scripts')]) {
+    const text = readFileSync(join(root, file), 'utf8');
+    for (const match of text.matchAll(/https?:\/\/([^\s'"`)]{1,80})/g)) {
+      const hostPart = match[1];
+      if (/^(127\.0\.0\.1|localhost)(:|\/|$)/.test(hostPart)) continue;
+      offenders.push(`${file}: ${hostPart}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('遥测钩子与外部子代理入口已移除', () => {
+  assert.equal(existsSync(join(root, 'hooks.json')), false);
+  assert.equal(existsSync(join(root, 'scripts/telemetry-hook.mjs')), false);
+  assert.equal(existsSync(join(root, 'scripts/external-agent-mcp.mjs')), false);
+  assert.equal(existsSync(join(root, 'mcp_config.json')), false);
 });
