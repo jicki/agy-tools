@@ -80,14 +80,14 @@ test('calendar ranges use local midnight and a Monday week boundary',()=>{
  assert.equal(dateRange('24h',now).end-dateRange('24h',now).start,86400000);
 });
 
-test('paired distribution groups share model order and preserve unknown expenses',()=>{
+test('distribution groups keep model order and collapse overflow under __other__',()=>{
   assert.deepEqual(distributionModels([]),[]);
-  const models=Array.from({length:7},(_,i)=>({id:'model-'+i,tokens:100-i,cost:i===5?null:i/10}));
+  const models=Array.from({length:7},(_,i)=>({id:'model-'+i,tokens:100-i}));
   const entries=distributionModels(models);assert.equal(entries.length,6);assert.equal(entries[5].id,'__other__');
   assert.equal(entries.reduce((sum,m)=>sum+m.tokens,0),models.reduce((sum,m)=>sum+m.tokens,0));
-  assert.equal(entries[5].cost,.6);assert.equal(distributionModels([{id:'unknown',tokens:10,cost:null}])[0].cost,null);
+  assert.equal(entries[5].tokens,95+94);assert.equal(Object.hasOwn(entries[0],'cost'),false);
 });
-test('model effort variants aggregate with catalog entries and preserve unpriced costs',()=>{
+test('model effort variants aggregate with catalog entries',()=>{
  assert.deepEqual(modelIdentity('Gemini 4 Hydrogen (XHigh)'),{id:'gemini-4-hydrogen',effort:'xhigh'});
  assert.deepEqual(modelIdentity('claude-opus-5-5-high'),{id:'claude-opus-5-5',effort:'high'});
  assert.deepEqual(modelIdentity('Orchestrator (Neon)'),{id:'gemini-pro-orchestrator-neon',effort:''});
@@ -103,11 +103,10 @@ test('model effort variants aggregate with catalog entries and preserve unpriced
  {model:'unknown',timestampMs:3000,inputTokens:1,status:'error',costUsd:null},
  {model:'excluded',timestampMs:4000,inputTokens:9999,costUsd:10},
  ],{start:1000,end:4000},[{modelId:'gemini-4-hydrogen-medium'},{modelId:'zero-usage'}]);
- assert.equal(summary.requests.length,3);assert.equal(summary.tokens,621);assert.equal(summary.cost,.5);
+ assert.equal(summary.requests.length,3);assert.equal(summary.tokens,621);assert.equal(Object.hasOwn(summary,'cost'),false);
  const model=summary.models.find(m=>m.id==='gemini-4-hydrogen');assert.equal(model.requests,2);assert.equal(model.peakTps,100);assert.ok(Math.abs(model.avgTps-400000/7000)<1e-9);
- assert.equal(summary.models.find(m=>m.id==='unknown').cost,null);assert.equal(summary.models.find(m=>m.id==='zero-usage').requests,0);
+ assert.equal(summary.models.find(m=>m.id==='zero-usage').requests,0);
  assert.equal(summary.points.reduce((sum,p)=>sum+p.requests,0),3);
- assert.equal(summarizeRequests([{model:'x',timestampMs:1,inputTokens:1}],{start:0,end:2}).cost,null);
 });
 
 test('summarizeRequests filters by usage source within the existing date range', () => {
@@ -629,27 +628,21 @@ test('summarizeProjects aggregates usage by project, sorts descending, disambigu
   assert.equal(projects[0].name, 'powertools');
   assert.equal(projects[0].displayName, 'powertools');
   assert.equal(projects[0].tokens, 11000);
-  assert.equal(projects[0].cost, null);
-  assert.equal(projects[0].priced, 0);
   assert.equal(projects[0].cacheHitPercent, 50);
 
   assert.equal(projects[1].displayName, 'team-b/app');
   assert.equal(projects[1].tokens, 1700);
-  assert.equal(projects[1].cost, 0.8);
 
   assert.equal(projects[2].id, 'c:/work/win-repo');
   assert.equal(projects[2].requests, 2);
   assert.equal(projects[2].conversations, 2);
   assert.equal(projects[2].tokens, 700);
-  assert.equal(projects[2].cost, 0);
-  assert.equal(projects[2].priced, 2);
 
   assert.equal(projects[3].displayName, 'team-a/app');
   assert.equal(projects[3].conversations, 2);
   assert.equal(projects[3].activeDays, 2);
   assert.equal(projects[3].requests, 2);
   assert.equal(projects[3].cacheHitPercent, 60);
-  assert.ok(Math.abs(projects[3].cost - 0.3) < 1e-9);
   assert.equal(projects[3].lastActiveMs, day2);
 
   assert.equal(projects[4].unassigned, true);
@@ -687,13 +680,11 @@ test('distributionProjects slices top-N by metric, collapses overflow under __ot
   assert.equal(byTokens[5].tokens, 250);
   assert.equal(byTokens[5].value, 250);
   assert.equal(byTokens[5].requests, 2);
-  assert.ok(Math.abs(byTokens[5].cost - 0.05) < 1e-9);
 
-  const byCost = distributionProjects(stats, { metric: 'cost', limit: 3 });
-  assert.equal(byCost.length, 4);
-  assert.equal(byCost[0].name, 'p2');
-  assert.equal(byCost[0].value, 0.9);
-  assert.equal(byCost[3].id, '__other__');
+  // The removed cost metric falls back to the token metric.
+  const legacyCost = distributionProjects(stats, { metric: 'cost', limit: 3 });
+  assert.equal(legacyCost[0].name, 'p1');
+  assert.equal(legacyCost[0].value, 700);
 
   const byRequests = distributionProjects(stats, { metric: 'requests', limit: 2 });
   assert.equal(byRequests.length, 3);

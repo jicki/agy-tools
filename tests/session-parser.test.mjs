@@ -18,7 +18,7 @@ import {
   wrapCodeFence
 } from '../lib/session-parser.mjs';
 import { readDatabase } from '../lib/database.mjs';
-import { pricedSession } from '../lib/native-host.mjs';
+import { buildSessionPayload } from '../lib/native-host.mjs';
 
 // These fixtures only use protobuf integers and length-delimited fields.
 const varint = value => {
@@ -40,11 +40,6 @@ const time = seconds => field(1, uint(1, epoch + seconds));
 const end = seconds => field(8, uint(1, epoch + seconds));
 const neon = 'Gemini 4 Neon (High)';
 const hydrogen = 'Gemini 4 Hydrogen (High)';
-const rates = [
-  { model: 'gemini-4-hydrogen', input: 1, cache: 0.1, output: 2, until: '2099-01-01', next: { input: 2, cache: 0.2, output: 4 } },
-  { model: 'gemini-4-neon', input: 3, cache: 0.3, output: 6 }
-];
-const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 
 test('incremental transcript reads recover split UTF-8, short reads and truncation', t => {
   const root = mkdtempSync(join(tmpdir(), 'agy-jsonl-delta-'));
@@ -371,22 +366,12 @@ test('pure /compact owns multiple checkpoint requests at inclusive bounds and ke
   assert.equal(compact.completedAtIso, new Date((epoch + 17) * 1000).toISOString());
   assert.equal(parsed.telemetry.tps, 100);
   assert.equal(parsed.requests.find(r => r.stepIndex === 6).model, neon);
-  const standard = pricedSession(parsed, rates, { pricingMode: 'standard' });
-  const cp = (200 * 2 + 800 * 0.2 + 20 * 4) / 1e6;
-  const fallbackCp = (100 * 3 + 400 * 0.3 + 40 * 6) / 1e6;
-  const chat = (100 * 3 + 900 * 0.3 + 300 * 6) / 1e6;
-  for (const ordinary of [standard.turns[0], standard.turns[2]]) {
+  const session = buildSessionPayload(parsed, {});
+  for (const ordinary of [session.turns[0], session.turns[2]]) {
     assert.equal(ordinary.isCompactionTurn, undefined);
     assert.deepEqual([ordinary.newInputTokens, ordinary.cacheReadTokens, ordinary.outputTokens, ordinary.tps], [100, 900, 300, 100]);
-    closeTo(ordinary.costUsd, chat);
   }
-  closeTo(standard.turns[1].costUsd, 2 * cp + fallbackCp);
-  closeTo(standard.costUsd, 2 * chat + 6 * cp + fallbackCp);
-  const promo = pricedSession(parsed, rates, { pricingMode: 'promo' });
-  closeTo(promo.turns[1].costUsd, cp + fallbackCp);
-  closeTo(promo.costUsd, 2 * chat + 3 * cp + fallbackCp);
   const beforeNext = parse(4);
-  closeTo(pricedSession(beforeNext, rates, {}).turns[1].costUsd, standard.turns[1].costUsd);
   assert.equal(beforeNext.turns[1].status, 'complete');
 });
 
@@ -403,7 +388,6 @@ test('checkpoint-only turns can be detected without a slash title, but empty /co
   })();
   assert.deepEqual(parsed.turns.map(turn => turn.isCompactionTurn), [undefined, true, undefined]);
   assert.equal(parsed.turns[1].shortModel, '');
-  assert.deepEqual(pricedSession(parsed, rates, {}).turns.map(turn => turn.costUsd), [null, null, null]);
 });
 
 for (const model of [0, 9999]) {
@@ -412,20 +396,18 @@ for (const model of [0, 9999]) {
       [0, 'USER_INPUT', '/compact'], [1, 'CHECKPOINT', ''],
       [2, 'PLANNER_RESPONSE', '', neon], [4, 'USER_INPUT', 'next'], [5, 'PLANNER_RESPONSE', 'reply']
     ], ({ checkpoint }) => checkpoint(1, { model }));
-    const before = pricedSession(parse(3), rates, {});
+    const before = buildSessionPayload(parse(3), {});
     // A generation after the checkpoint must not supply either a generic fallback or an enum mapping.
     parse.write(({ chat }) => chat(5, neon, [5], model || 1532));
-    const after = pricedSession(parse(), rates, {});
+    const after = buildSessionPayload(parse(), {});
     assert.equal(before.turns[0].isCompactionTurn, true);
     assert.deepEqual(after.turns[0], before.turns[0]);
     assert.equal(after.turns[0].modelName, '');
-    assert.equal(after.turns[0].costUsd, null);
     assert.equal(after.requests.find(r => r.stepIndex === 1).model, '');
-    closeTo(after.costUsd, after.turns[1].costUsd);
   });
 }
 
-test('checkpoint mirrors with the same request ID are billed once; checkpoints without IDs stay independent', t => {
+test('checkpoint mirrors with the same request ID are counted once; checkpoints without IDs stay independent', t => {
   const parsed = fixture(t, [[0, 'USER_INPUT', '/compact'], [4, 'CHECKPOINT', '']], ({ checkpoint }) => {
     checkpoint(1, { id: 'mirrored' });
     checkpoint(2, { id: 'mirrored' });
@@ -433,28 +415,23 @@ test('checkpoint mirrors with the same request ID are billed once; checkpoints w
     checkpoint(4);
   })();
   assert.deepEqual(parsed.requests.map(r => r.stepIndex), [1, 3, 4]);
-  const priced = pricedSession(parsed, rates, {});
-  assert.equal(priced.turns[0].compactionCount, 3);
-  assert.equal(priced.turns[0].inputTokens, 600);
-  assert.equal(priced.telemetry.inputTokens, 600);
-  closeTo(priced.turns[0].costUsd, 3 * (200 * 2 + 800 * 0.2 + 20 * 4) / 1e6);
-  closeTo(priced.costUsd, priced.turns[0].costUsd);
+  const payload = buildSessionPayload(parsed, {});
+  assert.equal(payload.turns[0].compactionCount, 3);
+  assert.equal(payload.turns[0].inputTokens, 600);
+  assert.equal(payload.telemetry.inputTokens, 600);
 });
 
-const neonRequestCost = (100 * 3 + 900 * 0.3 + 300 * 6) / 1e6;
 function assertGenerationTurn(turn) {
   assert.deepEqual([turn.requestCount, turn.inputTokens, turn.newInputTokens, turn.cacheReadTokens, turn.outputTokens, turn.tps], [1, 100, 100, 900, 300, 100]);
-  closeTo(turn.costUsd, neonRequestCost);
 }
 
-test('generation with references [3, 5] contributes usage, speed and fee to the first turn starting at step 4', t => {
+test('generation with references [3, 5] contributes usage and speed to the first turn starting at step 4', t => {
   const parsed = fixture(t, [[4, 'USER_INPUT', 'first'], [5, 'PLANNER_RESPONSE', 'reply']],
     ({ chat }) => chat(5, neon, [3, 5]))();
-  const priced = pricedSession(parsed, rates, {});
+  const payload = buildSessionPayload(parsed, {});
   assert.equal(parsed.requests[0].stepIndex, 3);
   assert.equal(parsed.requests[0].turnStepIndexStart, 4);
-  assertGenerationTurn(priced.turns[0]);
-  closeTo(priced.costUsd, neonRequestCost);
+  assertGenerationTurn(payload.turns[0]);
 });
 
 test('a generation reference in a transcript gap does not hide a later in-range reference or claim an owner by itself', t => {
@@ -466,10 +443,9 @@ test('a generation reference in a transcript gap does not hide a later in-range 
     chat(10, neon, [7, 10]);
     chat(8);
   })();
-  const priced = pricedSession(parsed, rates, {});
+  const payload = buildSessionPayload(parsed, {});
   assert.deepEqual(parsed.requests.map(r => [r.stepIndex, r.turnStepIndexStart]), [[5, 4], [8, null], [7, 9]]);
-  priced.turns.forEach(assertGenerationTurn);
-  closeTo(priced.costUsd, 3 * neonRequestCost);
+  payload.turns.forEach(assertGenerationTurn);
 });
 
 for (const [kind, used, error] of [

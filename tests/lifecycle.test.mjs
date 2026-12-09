@@ -15,7 +15,6 @@ import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,
 import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries} from '../lib/lifecycle.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
-import {createPricingStore} from '../lib/pricing.mjs';
 import {startNativeIntegration} from '../lib/native-host.mjs';
 
 const original=collectPackage(resolve('.')),stop=async()=>{};
@@ -402,7 +401,7 @@ test('recovery and uninstall recheck ownership and physical identity after stopp
   }
 });
 
-test('Issue #93 & PR #105: sidecar.json explicitly disables NODE_USE_ENV_PROXY=0 so SOCKS5h proxies never crash bootstrap, and pricing store supports proxy-aware injectable fetcher', async () => {
+test('Issue #93 & PR #105: sidecar.json explicitly disables NODE_USE_ENV_PROXY=0 so SOCKS5h proxies never crash bootstrap.', async () => {
   const sidecarCfg = JSON.parse(readFileSync(resolve('sidecars/inspector/sidecar.json'), 'utf8'));
   assert.equal(sidecarCfg.env?.NODE_USE_ENV_PROXY, '0');
 
@@ -430,36 +429,6 @@ test('Issue #93 & PR #105: sidecar.json explicitly disables NODE_USE_ENV_PROXY=0
     windowsHide: true
   });
   assert.equal(probe.status, 0, probe.error?.message || probe.stderr);
-
-  const dir = mkdtempSync(join(tmpdir(), 'agy-pricing-fetch-'));
-  try {
-    const requested = [];
-    const store = createPricingStore(dir, {
-      fetcher: async (url, opts) => {
-        requested.push({ url, opts });
-        if (String(url).includes('aistudio.google.com')) {
-          return {
-            ok: true,
-            status: 200,
-            async text() {
-              return '## Gemini 4 Neon {% id="gemini-4-neon" %}\n{% tab title="Standard" %}\n* Input price\n* $3.50\n---\n* Output price\n* $16.00\n---\n* Context caching price\n* $0.20\n---\n{% /tab %}';
-            }
-          };
-        }
-        return { ok: true, status: 200, async text() { return ''; } };
-      }
-    });
-    const refreshed = await store.refresh();
-    assert.equal(refreshed.status, 'live');
-    assert.equal(requested.length, 2);
-    assert.equal(requested[0].opts.timeoutMs, 10000);
-    assert.equal(requested[1].opts.timeoutMs, 8000);
-    const neon = refreshed.rates.find(r => r.model === 'gemini-4-neon');
-    assert.equal(neon.input, 3.5);
-    assert.equal(neon.output, 16);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 

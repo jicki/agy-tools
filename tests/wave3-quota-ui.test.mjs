@@ -234,7 +234,7 @@ test('Issue #375 Part C: buildBurnCurveSparkline handles 0, 1, 2, many, same-tim
   for (let i = 0; i < 40; i++) {
     tracker.observe(
       [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: Math.max(0.1, 1 - i * 0.02), resetTimeMs: reset }] }],
-      [], [], base + i * 2 * 60_000, 'alice@example.com'
+      [], base + i * 2 * 60_000, 'alice@example.com'
     );
   }
   const hist = tracker.burnHistory('alice@example.com', base + 90 * 60_000);

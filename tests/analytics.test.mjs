@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 import { parseChecklist } from '../lib/progress.mjs';
-import { createPricingStore, estimateCost, parseOfficialPricing, parsePartnerPricing, resolveRate } from '../lib/pricing.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
@@ -33,36 +32,25 @@ test('progress counts leaf tasks without counting headings twice',()=>{
  assert.deepEqual(tasks,[{title:'First',status:'complete'},{title:'Active',status:'running'},{title:'Later',status:'pending'}]);
  assert.deepEqual(parseChecklist('No plan recorded'),[]);
 });
-test('official price parsing selects standard rates and applies dated prices without pricing unknown models',()=>{
- const rates=parseOfficialPricing('## Gemini 4 Argon {% id="gemini-4-argon" %}\n{% tab title="Standard" %}\n* Input price\n* Not available\n* $2.00 through November 30, 2026.\n$4.00 starting December 1, 2026.\n---\n* Output price (including thinking tokens)\n* Not available\n* $10.00\n$20.00 starting December 1, 2026.\n---\n* Context caching price\n* Not available\n* $0.10\n$0.20 starting December 1, 2026.\n---\n{% /tab %}\n{% tab title="Batch" %}\n* Input price\n* $1.00');
- assert.equal(rates.length,1);const request={model:'Gemini 4 Argon (High)',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:Date.parse('2026-11-11')};
- assert.equal(estimateCost(request,rates),12.1);assert.equal(estimateCost({...request,timestampMs:Date.parse('2026-12-02')},rates),24.2);
- assert.equal(estimateCost({...request,model:'unpriced-model'},rates),null);
- const dir=mkdtempSync(join(tmpdir(),'agy-price-'));try{
-  const store=createPricingStore(dir),neon=store.get().rates.find(r=>r.model==='gemini-4-neon');
-  assert.deepEqual({input:neon.input,output:neon.output,cache:neon.cache},{input:3,output:15,cache:.15});
-  assert.equal(estimateCost({model:'Gemini 4 Neon (XHigh)',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:Date.parse('2026-11-19')},store.get().rates),18.15);
- }finally{rmSync(dir,{recursive:true,force:true});}
-});
-test('quota estimates require quota consumption and local priced requests in the same reset window',()=>{
+test('quota estimates require quota consumption and local requests in the same reset window',()=>{
  const dir=mkdtempSync(join(tmpdir(),'agy-quota-'));try{
- const tracker=createQuotaTracker(dir),rates=[{model:'gemini-4-argon',input:2,cache:.1,output:10}];
+ const tracker=createQuotaTracker(dir);
  const groups=fraction=>[{buckets:[{bucketId:'gemini-5h',remainingFraction:fraction,resetTimeMs:100000}]}];
- assert.equal(tracker.observe(groups(1),[],rates,1000).estimates[0].estimateUsd,null);
+ assert.equal(tracker.observe(groups(1),[],1000).estimates[0].estimateTokens,null);
  const requests=[2000,3000,4000].map(timestampMs=>({model:'Gemini 4 Argon',timestampMs,inputTokens:10000,cacheReadTokens:0,outputTokens:0}));
- const result=tracker.observe(groups(.98),requests,rates,5000).estimates[0];assert.ok(Math.abs(result.estimateUsd-3)<1e-9);assert.equal(result.confidence,'low');assert.ok(Math.abs(result.estimateTokens-1500000)<1e-6);assert.ok(Math.abs(result.remainingTokens-1470000)<1e-6);
- assert.equal(tracker.observe([{buckets:[{bucketId:'gemini-5h',remainingFraction:.97,resetTimeMs:200000}]}],requests,rates,6000).estimates[0].estimateUsd,null);
- for(let i=0;i<120;i++)tracker.observe([{buckets:[{bucketId:'3p-5h',remainingFraction:1,resetTimeMs:300000+i*1000},{bucketId:'3p-weekly',remainingFraction:1,resetTimeMs:900000+i*1000}]}],requests,rates,6000+i*10);
+ const result=tracker.observe(groups(.98),requests,5000).estimates[0];assert.equal(result.confidence,'low');assert.ok(Math.abs(result.estimateTokens-1500000)<1e-6);assert.ok(Math.abs(result.remainingTokens-1470000)<1e-6);
+ assert.equal(tracker.observe([{buckets:[{bucketId:'gemini-5h',remainingFraction:.97,resetTimeMs:200000}]}],requests,6000).estimates[0].estimateTokens,null);
+ for(let i=0;i<120;i++)tracker.observe([{buckets:[{bucketId:'3p-5h',remainingFraction:1,resetTimeMs:300000+i*1000},{bucketId:'3p-weekly',remainingFraction:1,resetTimeMs:900000+i*1000}]}],requests,6000+i*10);
  const moreRequests=[...requests,[6100,6200,6300].map(t=>({model:'Gemini 4 Argon',timestampMs:t,durationMs:1500,inputTokens:10000,cacheReadTokens:0,outputTokens:0}))].flat();
- const kept=tracker.observe([{buckets:[{bucketId:'gemini-5h',remainingFraction:.95,resetTimeMs:200000}]}],moreRequests,rates,8000).estimates[0];
- // 0.97 with 0 local requests triggers incremental calibration: $0.06 / (0.97 - 0.95) = $3.00 (matches line 51 true budget).
- assert.ok(Math.abs(kept.estimateUsd-3)<1e-9);
+ const kept=tracker.observe([{buckets:[{bucketId:'gemini-5h',remainingFraction:.95,resetTimeMs:200000}]}],moreRequests,8000).estimates[0];
+ // 0.97 with 0 local requests triggers incremental calibration: 30000 tokens / (0.97 - 0.95) = 1.5M tokens (matches the first whole-cycle budget).
+ assert.ok(Math.abs(kept.estimateTokens-1500000)<1e-6);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('quota tracker computes full-cycle 100% quota from resetTimeMs minus window duration without prior samples',()=>{
  const dir=mkdtempSync(join(tmpdir(),'agy-quota-cycle-'));try{
- const tracker=createQuotaTracker(dir),rates=[{model:'gemini-4-carbon',input:2,cache:.1,output:10}];
+ const tracker=createQuotaTracker(dir);
  const resetTimeMs=Date.parse('2026-11-18T22:30:00Z');
  const startMs=resetTimeMs-5*3600*1000;
  const requests=[
@@ -71,8 +59,8 @@ test('quota tracker computes full-cycle 100% quota from resetTimeMs minus window
    {model:'Gemini 4 Carbon (High)',timestampMs:startMs+3000,durationMs:500,inputTokens:50000,cacheReadTokens:0,outputTokens:0},
    {model:'Gemini 4 Carbon (High)',timestampMs:startMs+6000,durationMs:500,inputTokens:50000,cacheReadTokens:0,outputTokens:0}
  ];
- const est=tracker.observe([{buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:.99,resetTimeMs}]}],requests,rates,startMs+10000).estimates[0];
- assert.ok(Math.abs(est.estimateUsd-30)<1e-9);
+ const est=tracker.observe([{buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:.99,resetTimeMs}]}],requests,startMs+10000).estimates[0];
+ assert.ok(Math.abs(est.estimateTokens-15000000)<1e-6);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -85,20 +73,9 @@ test('request cache hit rate counts cached tokens within total input, not output
  assert.notEqual(evA[0].id,evB[0].id);
 });
 
-test('Orchestrator planner and execution requests price by underlying model and count toward Gemini quota',()=>{
+test('Orchestrator planner and execution requests count toward the underlying model quota pool',()=>{
  const dir=mkdtempSync(join(tmpdir(),'agy-orch-price-'));try{
-  const rates=createPricingStore(dir).get().rates;
   const ts=Date.parse('2026-11-20T05:00:00Z');
-  assert.equal(estimateCost({model:'Orchestrator (Neon)',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),18.15);
-  assert.equal(estimateCost({model:'Orchestrator (Neon)',role:'execution',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),9.075);
-  assert.equal(estimateCost({model:'Gemini 4 Hydrogen (High)',role:'execution',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),9.075);
-  assert.equal(estimateCost({model:'Orchestrator (Carbon)',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),12.1);
-  assert.equal(estimateCost({model:'Orchestrator (Argon)',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),12.1);
-  assert.equal(estimateCost({model:'Orchestrator Gemini 4 Neon Extra High',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),18.15);
-  assert.equal(estimateCost({model:'Orchestrator (Claude Opus 5.5)',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),24.2);
-  assert.equal(estimateCost({model:'Claude Opus 5.5 (Orchestrator)',role:'planner',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),24.2);
-  assert.equal(estimateCost({model:'Claude Sonnet 5.5 (Orchestrator)',role:'execution',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:ts},rates),12.1);
-
   const tracker=createQuotaTracker(dir);
   const resetTimeMs=ts+4*3600*1000;
   const reqs=[
@@ -109,57 +86,15 @@ test('Orchestrator planner and execution requests price by underlying model and 
    {model:'Claude Opus 5.5 (Orchestrator)',role:'planner',timestampMs:ts-800,durationMs:500,inputTokens:100000,cacheReadTokens:0,outputTokens:0},
    {model:'Claude Sonnet 5.5 (Orchestrator)',role:'execution',timestampMs:ts-700,durationMs:500,inputTokens:200000,cacheReadTokens:0,outputTokens:0}
   ];
-  // Gemini: 0.3 + 0.3 + 0.3 = $0.90 across 3% => $30; Claude: 0.4 + 0.4 + 0.4 = $1.20 across 3% => $40
+  // Gemini pool: 100k + 200k + 100k = 400k tokens across 3%; Claude pool: 100k + 100k + 200k = 400k tokens across 3%.
   const res=tracker.observe([
    {buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:.97,resetTimeMs},{bucketId:'claude-5h',window:'5h',remainingFraction:.97,resetTimeMs}]}
-  ],reqs,rates,ts).estimates;
-  assert.ok(Math.abs(res[0].estimateUsd-30)<1e-9);
-  assert.ok(Math.abs(res[1].estimateUsd-40)<1e-9);
+  ],reqs,ts).estimates;
+  assert.ok(Math.abs(res[0].estimateTokens-400000/0.03)<1e-6);
+  assert.ok(Math.abs(res[1].estimateTokens-400000/0.03)<1e-6);
+  assert.equal(res[0].observedRequests,3);
+  assert.equal(res[1].observedRequests,3);
  }finally{rmSync(dir,{recursive:true,force:true});}
-});
-
-test('parsePartnerPricing dynamically parses current and future Claude models without bleeding sections',()=>{
-  const html=`
-    <nav><a href="#opus">Opus 5.5</a><a href="#future">Claude Opus 6</a></nav>
-    <h3 id="opus">Opus 5.5</h3>
-    <table><tr><td>Input $4.00</td><td>Output $20.00</td><td>Cache Hit $0.20</td><td>5m Cache Write $5.00</td></tr></table>
-    <h3>Claude Haiku 5.5</h3>
-    <table><tr><td>Input $0.10</td><td>Output $0.50</td><td>Cache Hit $0.01</td><td>5m Cache Write $0.125</td></tr></table>
-    <h3>Claude Opus 4.7</h3>
-    <table><tr><td>Input $5.00</td><td>Output $25.00</td><td>5m Cache Write $6.25</td></tr></table>
-    <h3 id="future">Claude Opus 6</h3>
-    <table><tr><td>Input $6.00</td><td>Output $30.00</td><td>Cache Read $0.30</td></tr></table>
-  `;
-  const rates=parsePartnerPricing(html,'2026-11-21');
-  assert.deepEqual(rates.map(r=>r.model),['claude-opus-5-5','claude-haiku-5-5','claude-opus-6']);
-  assert.equal(rates[0].input,4);assert.equal(rates[0].output,20);assert.equal(rates[0].cache,0.2);assert.equal(rates[0].cacheWrite,5);
-  assert.equal(rates[1].cacheWrite,0.125);
-  assert.equal(rates[2].input,6);assert.equal(rates[2].cache,0.3);assert.equal(rates[2].cacheWrite,undefined);
-});
-
-test('pricingMode standard uses official post-promo list prices while promo respects introductory dates and isolates quota checkpoints',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'agy-pricing-mode-'));
-  try{
-    const rates=createPricingStore(dir).get().rates;
-    const carbon=rates.find(r=>r.model==='gemini-4-carbon');
-    assert.deepEqual(resolveRate(carbon,{pricingMode:'standard',date:'2026-11-24'}).active,{input:4,cache:0.2,output:20});
-    assert.equal(resolveRate(carbon,{pricingMode:'standard',date:'2026-11-24'}).promoActive,true);
-    assert.equal(resolveRate(carbon,{pricingMode:'promo',date:'2026-11-24'}).active.input,2);
-    assert.equal(resolveRate(carbon,{pricingMode:'promo',date:'2026-12-01'}).promoActive,false);
-    const req={model:'Gemini 4 Carbon (High)',inputTokens:1e6,cacheReadTokens:1e6,outputTokens:1e6,timestampMs:Date.parse('2026-11-24T12:00:00Z')};
-    assert.equal(estimateCost(req,rates,{pricingMode:'promo'}),12.1);
-    assert.equal(estimateCost(req,rates,{pricingMode:'standard'}),24.2);
-
-    // Quota tracker isolates checkpoints by pricingMode so switching basis mid-cycle reflects the selected mode cleanly
-    const tracker=createQuotaTracker(dir);
-    const resetTimeMs=Date.parse('2026-11-24T17:00:00Z');
-    const baseMs=resetTimeMs-4*3600*1000;
-    const reqs=[0,1,2].map(i=>({model:'Gemini 4 Carbon (High)',timestampMs:baseMs+i*1000,durationMs:500,inputTokens:50000,cacheReadTokens:0,outputTokens:0}));
-    const promoEst=tracker.observe([{buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0.99,resetTimeMs}]}],reqs,rates,baseMs+10000,'',{pricingMode:'promo'}).estimates[0];
-    const stdEst=tracker.observe([{buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0.99,resetTimeMs}]}],reqs,rates,baseMs+15000,'',{pricingMode:'standard'}).estimates[0];
-    assert.ok(Math.abs(promoEst.estimateUsd-30)<1e-9);
-    assert.ok(Math.abs(stdEst.estimateUsd-60)<1e-9);
-  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('usageDashboard merges Desktop and Antigravity CLI SQLite conversations, updates incrementally, and keeps custom dirs isolated',()=>{
@@ -278,26 +213,24 @@ test('quota tracker self-heals pre-upgrade checkpoints missing CLI requests and 
   try{
     const baseMs=Date.parse('2026-11-25T12:00:00Z');
     const resetTimeMs=baseMs+5*3600_000;
-    const rates=createPricingStore(dir).get().rates;
 
     // Simulate pre-upgrade quota-samples.json where CLI spent 8% first (recorded as 0 local requests)
-    // and Desktop spent 2% afterward ($1.20 across 2 requests in standard mode)
+    // and Desktop spent 2% afterward (300k tokens across 2 requests)
     const preUpgradeSamples=[{
       id:'alice@example.com::gemini-5h',
       resetTimeMs,
       active:true,
       lastAt:baseMs+20*60_000,
       checkpoints:[
-        {atMs:baseMs+10*60_000,fraction:0.92,observedCost:0,observedTokens:0,observedRequests:0,pricingMode:'standard'},
-        {atMs:baseMs+20*60_000,fraction:0.90,observedCost:1.2,observedTokens:300_000,observedRequests:2,pricingMode:'standard'}
+        {atMs:baseMs+10*60_000,fraction:0.92,observedTokens:0,observedRequests:0},
+        {atMs:baseMs+20*60_000,fraction:0.90,observedTokens:300_000,observedRequests:2}
       ]
     }];
     writeFileSync(join(dir,'quota-samples.json'),JSON.stringify(preUpgradeSamples,null,2));
 
     const tracker=createQuotaTracker(dir);
-    // CLI spent $4.80 across 4 requests before +10m (Gemini 4 Carbon standard input=$4/1M => 300k tokens = $1.20 each)
-    // Desktop spent $1.20 across 2 requests between +10m and +20m (150k tokens = $0.60 each)
-    // Total combined = $6.00 across 10% delta => true 100% quota = $60.00
+    // CLI spent 4 x 300k tokens before +10m; Desktop spent 2 x 150k tokens between +10m and +20m.
+    // Total combined = 1.5M tokens across 10% delta => true 100% quota = 15M tokens.
     const cliReqs=[1,2,3,4].map(i=>({
       id:`cli-${i}`,model:'Gemini 4 Carbon (High)',timestampMs:baseMs+i*60_000,durationMs:500,
       inputTokens:300_000,cacheReadTokens:0,outputTokens:0
@@ -309,22 +242,19 @@ test('quota tracker self-heals pre-upgrade checkpoints missing CLI requests and 
     const observed=tracker.observe(
       [{displayName:'Gemini Models',buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0.90,resetTimeMs}]}],
       [...cliReqs,...appReqs],
-      rates,
       baseMs+25*60_000,
-      'alice@example.com',
-      {pricingMode:'standard'}
+      'alice@example.com'
     );
     const est=observed.estimates[0];
     assert.equal(est.observedRequests,6);
-    assert.ok(Math.abs(est.observedCostUsd-6)<1e-9,`Expected $6.00 observedCostUsd, got ${est.observedCostUsd}`);
-    assert.ok(Math.abs(est.estimateUsd-60)<1e-9,`Expected $60.00 estimateUsd, got ${est.estimateUsd}`);
+    assert.ok(Math.abs(est.estimateTokens-15_000_000)<1e-6,`Expected 15M estimateTokens, got ${est.estimateTokens}`);
 
     const healed=JSON.parse(readFileSync(join(dir,'quota-samples.json'),'utf8'));
     const healedCps=healed.find(s=>s.id==='alice@example.com::gemini-5h').checkpoints;
     assert.equal(healedCps[0].observedRequests,4);
-    assert.ok(Math.abs(healedCps[0].observedCost-4.8)<1e-9);
+    assert.equal(healedCps[0].observedTokens,1_200_000);
     assert.equal(healedCps[1].observedRequests,6);
-    assert.ok(Math.abs(healedCps[1].observedCost-6)<1e-9);
+    assert.equal(healedCps[1].observedTokens,1_500_000);
 
     // Verify dedicated Argon pool vs Gemini pool separation when Argon group is present
     const argonReqs=[1,2,3].map(i=>({
@@ -337,18 +267,16 @@ test('quota tracker self-heals pre-upgrade checkpoints missing CLI requests and 
         {displayName:'Gemini 4 Argon',buckets:[{bucketId:'argon-5h',window:'5h',remainingFraction:0.95,resetTimeMs}]}
       ],
       [...cliReqs,...appReqs,...argonReqs],
-      rates,
       baseMs+26*60_000,
-      'alice@example.com',
-      {pricingMode:'standard'}
+      'alice@example.com'
     );
     const geminiEst=poolRes.estimates.find(e=>e.bucketId==='gemini-5h');
     const argonEst=poolRes.estimates.find(e=>e.bucketId==='argon-5h');
     assert.equal(geminiEst.observedRequests,6);
-    assert.ok(Math.abs(geminiEst.estimateUsd-60)<1e-9);
-    // Argon: 3 * 250k * $4/1M = $3.00 across 5% => $60.00
+    assert.ok(Math.abs(geminiEst.estimateTokens-15_000_000)<1e-6);
+    // Argon: 3 * 250k tokens across 5% => 15M tokens
     assert.equal(argonEst.observedRequests,3);
-    assert.ok(Math.abs(argonEst.estimateUsd-60)<1e-9);
+    assert.ok(Math.abs(argonEst.estimateTokens-15_000_000)<1e-6);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -356,18 +284,16 @@ test('quota estimates retain measured progress through missing requests and toke
   const dir = mkdtempSync(join(tmpdir(), 'agy-quota-regression-'));
   try {
     const tracker = createQuotaTracker(dir);
-    const rates = [{ model: 'gemini-4-carbon', input: 2, cache: 0, output: 10 }];
     const rows = [1, 2, 3].map(timestampMs => ({ timestampMs, model: 'Gemini 4 Carbon', inputTokens: 10000, cacheReadTokens: 0, outputTokens: 0 }));
-    const observe = (fraction, requests, now) => tracker.observe([{ buckets: [{ bucketId: 'gemini-5h', resetTimeMs: 100000, remainingFraction: fraction }] }], requests, rates, now).estimates[0];
+    const observe = (fraction, requests, now) => tracker.observe([{ buckets: [{ bucketId: 'gemini-5h', resetTimeMs: 100000, remainingFraction: fraction }] }], requests, now).estimates[0];
     const baseline = observe(.95, rows, 10);
-    assert.ok(baseline.estimateUsd > 0);
+    assert.ok(baseline.estimateTokens > 0);
     const checkpoints = () => JSON.parse(readFileSync(join(dir, 'quota-samples.json')))[0].checkpoints;
     const original = checkpoints();
     for (const scan of [[], rows.slice(1), rows.map(r => ({ ...r, inputTokens: 10 }))]) {
       const estimate = observe(.90, scan, 20);
       assert.deepEqual(checkpoints(), original);
       assert.equal(estimate.observedRequests, 3);
-      assert.equal(estimate.estimateUsd, baseline.estimateUsd);
       assert.equal(estimate.estimateTokens, baseline.estimateTokens);
     }
     const recovered = observe(.90, rows.concat({ ...rows[0], timestampMs: 25 }), 30);
@@ -778,7 +704,7 @@ test('native-host manual dashboard refresh picks up recent databases', async () 
     utimesSync(dbPath, sec, sec);
 
     writeFileSync(portFile, '12346\n');
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false, pricingMode: 'standard' }));
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false }));
     globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12346/devtools/page/a' }] });
 
     stop = startNativeIntegration({
@@ -866,7 +792,7 @@ test('native-host manual dashboard refresh picks up recent databases', async () 
   }
 });
 
-test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork dedup, pricing, quota, and speed isolation', () => {
+test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork dedup, quota, and speed isolation', () => {
   const profile = mkdtempSync(join(tmpdir(), 'agy-checkpoint-billing-'));
   const varint = value => {
     const out = [];
@@ -1029,17 +955,8 @@ test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork
     assert.equal(cpAuto.durationMs, 120000);
     assert.equal(cpZero.cacheHitPercent, 99);
 
-    const pricing = createPricingStore(join(profile, 'plugin_data', 'agy-powertools')).get();
-    const autoCost = estimateCost(cpAuto, pricing.rates, { pricingMode: 'standard' });
-    const zeroCost = estimateCost(cpZero, pricing.rates, { pricingMode: 'standard' });
-    const claudeCost = estimateCost(cpClaude, pricing.rates, { pricingMode: 'standard' });
-    assert.ok(Math.abs(autoCost - (377012 * 1.5 + 6029 * 7.5) / 1e6) < 1e-9);
-    assert.ok(Math.abs(zeroCost - (4000 * 3 + 400000 * 0.15 + 5000 * 15) / 1e6) < 1e-9);
-    assert.ok(Math.abs(claudeCost - (10000 * 4 + 100000 * 0.2 + 1000 * 20) / 1e6) < 1e-9);
-
-    // Overview summarizeRequests includes compaction tokens & cost, while protecting avgTps / peakTps
-    const pricedReqs = dash.requests.map(r => ({ ...r, costUsd: estimateCost(r, pricing.rates, { pricingMode: 'standard' }) }));
-    const summary = summarizeRequests(pricedReqs, { start: (sec - 10) * 1000, end: (sec + 600) * 1000 });
+    // Overview summarizeRequests includes compaction tokens, while protecting avgTps / peakTps
+    const summary = summarizeRequests(dash.requests, { start: (sec - 10) * 1000, end: (sec + 600) * 1000 });
     const neonStats = summary.models.find(m => m.id === 'gemini-4-neon');
     assert.equal(neonStats.requests, 2, 'Neon includes both regular generation and zero-enum compaction');
     assert.equal(neonStats.inputTokens, 5000 + 4000);
@@ -1054,21 +971,17 @@ test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork
     assert.equal(hydrogenStats.peakTps, null, 'compaction-only model has null decode peakTps');
     assert.equal(robustPeakTps([cpAuto]), null);
 
-    // Quota tracker includes compaction requests and cost in observations
+    // Quota tracker includes compaction requests in observations
     const quota = createQuotaTracker(join(profile, 'plugin_data', 'agy-powertools'));
     const obs = quota.observe(
       [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: (sec + 3600) * 1000 }] }],
       dash.requests,
-      pricing.rates,
       (sec + 500) * 1000,
-      'user@example.com',
-      { pricingMode: 'standard' }
+      'user@example.com'
     );
-    // The unpriced Flash checkpoint still counts toward the Gemini pool alongside the two generations and four Gemini compactions.
+    // The Flash checkpoint still counts toward the Gemini pool alongside the two generations and four Gemini compactions.
     assert.equal(obs.estimates[0].observedRequests, 7);
     assert.ok(obs.estimates[0].estimateTokens > 0);
-    assert.equal(obs.estimates[0].estimateUsd, null);
-    assert.ok(obs.estimates[0].observedCostUsd > autoCost + zeroCost);
 
     // Cache anomaly guard: genuine compaction resets baseline; non-compaction checkpoint does NOT reset baseline
     const base = 1_700_000_000_000;

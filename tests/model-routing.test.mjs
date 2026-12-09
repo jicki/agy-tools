@@ -11,7 +11,7 @@ import {
   modelIdentity,
   summarizeResponseModels
 } from '../lib/dashboard.mjs';
-import { nativeSource, pricedSession } from '../lib/native-host.mjs';
+import { nativeSource, buildSessionPayload } from '../lib/native-host.mjs';
 import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
 
@@ -190,7 +190,7 @@ test('annotateModelRoutingSwitches handles 1-2s polling lag tolerance and distin
   assert.equal(byObjects.get('r3').nearAccountSwitch, true);
 });
 
-test('summarizeResponseModels, and pricedSession group response-model variants', () => {
+test('summarizeResponseModels, and buildSessionPayload group response-model variants', () => {
   const reqs = [
     { id: '1', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon', inputTokens: 10, outputTokens: 5, timestampMs: 1000 },
     { id: '2', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-a', inputTokens: 20, outputTokens: 10, timestampMs: 2000 }
@@ -201,14 +201,14 @@ test('summarizeResponseModels, and pricedSession group response-model variants',
   assert.deepEqual(sum.counts, [{ responseModel: 'gemini-4-neon', count: 1 }, { responseModel: 'gemini-4-neon-a', count: 1 }]);
   assert.equal(sum.variantSwitched, true);
 
-  const singlePriced = pricedSession({ requests: reqs, turns: [] }, [], {});
-  assert.deepEqual(singlePriced.modelBreakdown, []);
-  const multiPriced = pricedSession({
+  const singlePayload = buildSessionPayload({ requests: reqs, turns: [] }, {});
+  assert.deepEqual(singlePayload.modelBreakdown, []);
+  const multiPayload = buildSessionPayload({
     requests: [...reqs, { id: '3', model: 'Gemini 4 Hydrogen (High)', responseModel: 'gemini-4-hydrogen-tiered-high', inputTokens: 10, outputTokens: 5, timestampMs: 3000 }],
     turns: []
-  }, [], {});
-  assert.equal(multiPriced.modelBreakdown.length, 2);
-  const neonGroup = multiPriced.modelBreakdown.find(m => m.id === modelIdentity('Gemini 4 Neon (XHigh)').id);
+  }, {});
+  assert.equal(multiPayload.modelBreakdown.length, 2);
+  const neonGroup = multiPayload.modelBreakdown.find(m => m.id === modelIdentity('Gemini 4 Neon (XHigh)').id);
   assert.deepEqual(neonGroup.responseModels, ['gemini-4-neon', 'gemini-4-neon-a']);
 });
 

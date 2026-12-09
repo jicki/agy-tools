@@ -378,14 +378,14 @@ test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and
   const ui = createOverviewHarness(accountsData, { overviewRange: 'today', language: 'en', multiAccount: true }, { dashboard: dash });
   let tree = ui.renderPage();
 
-  // Switch Overview to 'all' accounts, 'custom' range, heatmap metric 'cost', filter by project '/work/alpha'
+  // Switch Overview to 'all' accounts, 'custom' range, heatmap metric 'requests', filter by project '/work/alpha'
   ui.find(tree, 'agy-overview-account-filter-all').props.onClick();
   tree = ui.renderPage();
   ui.find(tree, 'agy-range-custom').props.onClick();
   tree = ui.renderPage();
   const heatCard = ui.findAll(tree, n => n.type === 'section' && ui.collectText(n).includes('Usage heatmap'))[0];
-  const heatCostTab = ui.findAll(heatCard, n => n.type === 'button' && ui.collectText(n).trim() === 'Cost')[0];
-  heatCostTab.props.onClick();
+  const heatRequestsTab = ui.findAll(heatCard, n => n.type === 'button' && ui.collectText(n).trim() === 'Requests')[0];
+  heatRequestsTab.props.onClick();
   tree = ui.renderPage();
 
   // Drill down from Model row 'gemini-4-neon' (which has BOTH High & Medium variants!) -> lands on Requests tab with modelGroup chip matching all 3 Neon rows
@@ -400,14 +400,15 @@ test('Issue #275 Item 1b & 1c: One-click drill-down (Model, Project, Errors) and
   assert.equal(reqRows.length, 3, 'Matches all Gemini 4 Neon variants across all accounts');
   assert.equal(ui.collectText(ui.find(tree, 'agy-requests-table')).includes('Claude Opus'), false);
 
-  // Switch back to Overview -> ALL state (custom range, All accounts, heatmap cost tab) is PRESERVED even after Overview unmounted!
+  // Switch back to Overview -> ALL state (custom range, All accounts, heatmap requests tab) is PRESERVED even after Overview unmounted!
   ui.find(tree, 'agy-tab-overview').props.onClick();
   tree = ui.renderPage();
   assert.equal(ui.find(tree, 'agy-range-custom').props.selected, true);
   assert.equal(ui.find(tree, 'agy-overview-account-filter-all').props.selected, true);
   const heatCardAfter = ui.findAll(tree, n => n.type === 'section' && ui.collectText(n).includes('Usage heatmap'))[0];
-  const heatCostTabAfter = ui.findAll(heatCardAfter, n => n.type === 'button' && ui.collectText(n).trim() === 'Cost')[0];
-  assert.equal(heatCostTabAfter.props['aria-current'], 'page');
+  const heatRequestsTabAfter = ui.findAll(heatCardAfter, n => n.type === 'button' && ui.collectText(n).trim() === 'Requests')[0];
+  assert.equal(heatRequestsTabAfter.props['aria-current'], 'page');
+  assert.equal(ui.findAll(heatCardAfter, n => n.type === 'button' && ui.collectText(n).trim() === 'Cost').length, 0);
 
   // Switch back to 'today' so we can test Project drill-down & Errors drill-down cleanly
   ui.find(tree, 'agy-range-today').props.onClick();
@@ -529,12 +530,12 @@ test('Issue #275 Item 2: Model statistics TTFT P50/P90 sub-second tooltip and To
   zhUi.dispose();
 });
 
-test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribution splits into 2 compact side-by-side cards', () => {
+test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribution is a single Token card', () => {
   const day = 86_400_000;
   const now = Date.now();
   const sampleReq = (ts, extra = {}) => ({
     id: `r-${ts}`, timestampMs: ts, model: 'Gemini 4 Neon',
-    inputTokens: 500, cacheReadTokens: 0, outputTokens: 100, costUsd: 0.05, status: 'success',
+    inputTokens: 500, cacheReadTokens: 0, outputTokens: 100, status: 'success',
     ...extra
   });
 
@@ -549,95 +550,40 @@ test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage distribut
     ui.dispose();
   }
 
-  // 2. Usage distribution splits into 2 independent cards (Token distribution + Cost distribution) inside pt-grid2
+  // 2. Usage distribution is a single Token card (no cost card)
   {
     const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
-    let tree = ui.renderOverview({
-      requests: [
-        sampleReq(now - 5000, { id: 'm1', model: 'Gemini 4 Neon', inputTokens: 900, outputTokens: 100, costUsd: 0.09 }),
-        sampleReq(now - 4000, { id: 'm2', model: 'Gemini 4 Hydrogen', inputTokens: 100, outputTokens: 0, costUsd: 0.01 })
-      ]
-    });
+    const requests = [
+      sampleReq(now - 5000, { id: 'm1', model: 'Gemini 4 Neon', inputTokens: 900, outputTokens: 100 }),
+      sampleReq(now - 4000, { id: 'm2', model: 'Gemini 4 Hydrogen', inputTokens: 100, outputTokens: 0 })
+    ];
+    let tree = ui.renderOverview({ requests });
     const dist = ui.find(tree, 'agy-usage-distribution');
-    assert.ok(dist.props.className.includes('pt-grid2'));
     const cards = ui.findAll(dist, n => n.type === 'section' && n.props?.className === 'pt-card');
-    assert.equal(cards.length, 2);
+    assert.equal(cards.length, 1);
     assert.ok(ui.collectText(cards[0]).includes('Token 分布'));
-    assert.ok(ui.collectText(cards[1]).includes('费用分布'));
+    assert.equal(ui.collectText(dist).includes('费用'), false);
     assert.ok(ui.find(cards[0], 'agy-usage-donut'));
-    assert.ok(ui.find(cards[1], 'agy-cost-donut'));
+    assert.equal(ui.find(dist, 'agy-cost-donut'), null);
     const tokenLegend = ui.find(cards[0], 'agy-distribution-legend');
-    const costLegend = ui.find(cards[1], 'agy-distribution-cost-legend');
-    assert.ok(tokenLegend && costLegend);
-    assert.ok(ui.collectText(tokenLegend).includes('90.9%'));
-    assert.ok(ui.collectText(costLegend).includes('90.0%'));
-
-    // Clicking a row in the Cost distribution card also cross-filters Overview by model
-    const costRows = ui.findAll(costLegend, n => n.props?.role === 'button');
-    assert.equal(costRows.length, 2);
-    costRows[1].props.onClick();
-    tree = ui.renderOverview({
-      requests: [
-        sampleReq(now - 5000, { id: 'm1', model: 'Gemini 4 Neon', inputTokens: 900, outputTokens: 100, costUsd: 0.09 }),
-        sampleReq(now - 4000, { id: 'm2', model: 'Gemini 4 Hydrogen', inputTokens: 100, outputTokens: 0, costUsd: 0.01 })
-      ]
-    });
-    assert.ok(ui.find(tree, 'agy-overview-chip-model'));
-    ui.dispose();
-  }
-
-  // 3. Unpriced models keep Token distribution legend intact while Cost card shows clean No pricing data message
-  {
-    const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'en' });
-    const tree = ui.renderOverview({
-      requests: [sampleReq(now - 5000, { id: 'u1', model: 'Custom Unpriced', costUsd: null })]
-    });
-    const dist = ui.find(tree, 'agy-usage-distribution');
-    assert.ok(ui.find(dist, 'agy-distribution-legend'));
+    assert.ok(tokenLegend);
     assert.equal(ui.find(dist, 'agy-distribution-cost-legend'), null);
-    assert.ok(ui.collectText(dist).includes('No pricing data'));
+    assert.ok(ui.collectText(tokenLegend).includes('90.9%'));
+
+    // Clicking a row in the Token distribution card cross-filters Overview by model
+    const tokenRows = ui.findAll(tokenLegend, n => n.props?.role === 'button');
+    assert.equal(tokenRows.length, 2);
+    tokenRows[1].props.onClick();
+    tree = ui.renderOverview({ requests });
+    assert.ok(ui.find(tree, 'agy-overview-chip-model'));
     ui.dispose();
   }
 });
 
-test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total) & multi-account weekly source note', () => {
+test('Issue #275 Item 4: multi-account weekly source note', () => {
   const now = Date.now();
 
-  // 1. Partial unpriced -> shows coverage hint; 100% priced -> hides hint
-  {
-    const ui = createOverviewHarness(null, { overviewRange: 'today', language: 'zh-CN' });
-    const partialTree = ui.renderOverview({
-      requests: [
-        { id: 'p1', timestampMs: now - 5000, model: 'Gemini 4 Neon', inputTokens: 1000, outputTokens: 200, costUsd: 0.05, status: 'success' },
-        { id: 'u1', timestampMs: now - 4000, model: 'Custom Unpriced', inputTokens: 1000, outputTokens: 200, costUsd: null, status: 'success' }
-      ]
-    });
-    const hint = ui.find(partialTree, 'agy-overview-unpriced-hint');
-    assert.ok(hint);
-    assert.equal(ui.collectText(hint).trim(), '已定价 1 / 2 次请求');
-    assert.equal(FORBIDDEN_DOTS.test(hint.props['data-pt-tip']), false);
-
-    // 100% priced -> hint omitted (zero noise)
-    const fullTree = ui.renderOverview({
-      requests: [
-        { id: 'p1', timestampMs: now - 5000, model: 'Gemini 4 Neon', inputTokens: 1000, outputTokens: 200, costUsd: 0.05, status: 'success' }
-      ]
-    });
-    assert.equal(ui.find(fullTree, 'agy-overview-unpriced-hint'), null);
-    ui.dispose();
-
-    // English wording check
-    const enUi = createOverviewHarness(null, { overviewRange: 'today', language: 'en' });
-    const enPartial = enUi.renderOverview({
-      requests: [
-        { id: 'u1', timestampMs: now - 4000, model: 'Custom Unpriced', inputTokens: 1000, outputTokens: 200, costUsd: null, status: 'success' }
-      ]
-    });
-    assert.equal(enUi.collectText(enUi.find(enPartial, 'agy-overview-unpriced-hint')).trim(), 'Priced 0 / 1 requests');
-    enUi.dispose();
-  }
-
-  // 2. Multi-account weekly window source note
+  // Multi-account weekly window source note
   {
     const accountsData = {
       activeId: 'a1',
@@ -650,8 +596,8 @@ test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total)
       activeAccountEmail: 'alice@example.com',
       accountEmails: ['alice@example.com', 'bob@example.com'],
       requests: [
-        { id: 'r1', timestampMs: now - 5000, model: 'Gemini 4 Neon', inputTokens: 100, outputTokens: 50, costUsd: 0.01, status: 'success', accountEmail: 'alice@example.com' },
-        { id: 'r2', timestampMs: now - 4000, model: 'Gemini 4 Neon', inputTokens: 100, outputTokens: 50, costUsd: 0.01, status: 'success', accountEmail: 'bob@example.com' }
+        { id: 'r1', timestampMs: now - 5000, model: 'Gemini 4 Neon', inputTokens: 100, outputTokens: 50, status: 'success', accountEmail: 'alice@example.com' },
+        { id: 'r2', timestampMs: now - 4000, model: 'Gemini 4 Neon', inputTokens: 100, outputTokens: 50, status: 'success', accountEmail: 'bob@example.com' }
       ]
     };
 
@@ -677,7 +623,7 @@ test('Issue #275 Item 4: Unpriced coverage hint (shown only when priced < total)
   }
 });
 
-test('Issue #275 13-language localization parity (all new static strings, Priced X/Y pattern, and Less/More) with zero forbidden middle dots', () => {
+test('Issue #275 13-language localization parity (all new static strings and Less/More) with zero forbidden middle dots', () => {
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
   const pairs = [
     ['清除设备筛选', 'Clear device filter'],
@@ -693,13 +639,10 @@ test('Issue #275 13-language localization parity (all new static strings, Priced
     ['已排除短尾缓冲', 'buffered excluded'],
     ['短尾缓冲样本', 'Buffered samples'],
     ['未缓存输入', 'Uncached input'],
-    ['未定价模型的请求不计入费用总计', 'Requests from unpriced models are excluded from total cost'],
     ['周周期按当前主账号计算', 'Weekly window follows active account'],
     ['未开启共享额度池，全部账号按当前主账号的周限额重置周期统计', 'Shared quota pool is off; all accounts use the active account weekly reset cycle'],
     ['Token 分布', 'Token distribution'],
-    ['费用分布', 'Cost distribution'],
-    ['设备 Token 分布', 'Device token distribution'],
-    ['设备费用分布', 'Device cost distribution']
+    ['设备 Token 分布', 'Device token distribution']
   ];
 
   const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
@@ -717,12 +660,6 @@ test('Issue #275 13-language localization parity (all new static strings, Priced
     assert.ok(lessVal && lessVal.trim(), `${lang}: Less missing`);
     assert.ok(moreVal && moreVal.trim(), `${lang}: More missing`);
     assert.equal(FORBIDDEN_DOTS.test(lessVal + moreVal), false, `${lang}: forbidden dot in Less/More`);
-
-    // Priced X / Y requests dynamic pattern must localize in all 13 languages
-    const pricedVal = uiText('已定价 3 / 5 次请求', 'Priced 3 / 5 requests', lang);
-    assert.ok(pricedVal.includes('3') && pricedVal.includes('5'), `${lang}: Priced pattern missing counts: ${pricedVal}`);
-    assert.equal(FORBIDDEN_DOTS.test(pricedVal), false, `${lang}: forbidden dot in Priced pattern: ${pricedVal}`);
-    if (lang !== 'en') assert.notEqual(pricedVal, 'Priced 3 / 5 requests', `${lang}: untranslated Priced pattern`);
 
     for (const [zh, en] of pairs) {
       const rendered = uiText(zh, en, lang);

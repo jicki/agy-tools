@@ -10,7 +10,9 @@ import { nativeSource } from '../lib/native-host.mjs';
 const BASE = 1_796_300_000_000;
 const MINUTE = 60_000;
 const EMAIL = 'user@example.com';
-const RATES = [{ model: 'gemini-4-neon', input: 2, output: 12, cache: 0.2 }];
+// Each fixture request carries 1_050_000 tokens (1M input + 50k output).
+const REQUEST_TOKENS = 1_050_000;
+const tokensFor = requests => requests * REQUEST_TOKENS;
 
 function request(timestampMs, isRemotePeer = false) {
   return {
@@ -30,7 +32,6 @@ function fixture(t, { bucketId = 'gemini-weekly', resetTimeMs = BASE + 6 * 86_40
   const observe = (remainingFraction, requests, now = BASE, reset = resetTimeMs) => createQuotaTracker(dir).observe(
     [{ buckets: [{ bucketId, remainingFraction, resetTimeMs: reset }] }],
     requests,
-    RATES,
     now,
     EMAIL
   ).estimates[0];
@@ -38,7 +39,7 @@ function fixture(t, { bucketId = 'gemini-weekly', resetTimeMs = BASE + 6 * 86_40
   return { observe, sample };
 }
 
-test('quota calibration uses the net fraction and cost of the reported 5h bounce trace (#253)', t => {
+test('quota calibration uses the net fraction and tokens of the reported 5h bounce trace (#253)', t => {
   const firstAt = Date.parse('2026-12-01T20:58:31+08:00');
   const { observe } = fixture(t, { bucketId: 'gemini-5h', resetTimeMs: firstAt + 4 * 3_600_000 });
   // The report provides cumulative costs at the first, second, and last points.
@@ -60,9 +61,7 @@ test('quota calibration uses the net fraction and cost of the reported 5h bounce
   }
 
   assert.equal(estimate.observedRequests, 5);
-  assert.ok(Math.abs(estimate.observedCostUsd - 5.874) < 1e-9);
   const netFraction = 0.01511;
-  assert.ok(Math.abs(estimate.estimateUsd - 5.874 / netFraction) < 1e-9);
   assert.ok(Math.abs(estimate.estimateTokens - 2_937_000 / netFraction) < 1e-5);
 });
 
@@ -86,9 +85,7 @@ for (const [label, drop, beforeDrop] of [['remote gap', 2 / 64, 0.90625], ['smal
     const estimate = observe(afterDrop - 1 / 64, requests, BASE + 5 * MINUTE);
     assert.equal(sample().hasRemoteGap, drop === 2 / 64 ? true : undefined);
     assert.equal(estimate.observedRequests, 4);
-    assert.ok(Math.abs(estimate.observedCostUsd - 10.4) < 1e-9);
     const measuredDelta = 0.9375 - beforeDrop + 1 / 64;
-    assert.ok(Math.abs(estimate.estimateUsd - 10.4 / measuredDelta) < 1e-9);
     assert.equal(estimate.estimateTokens, 4_200_000 / measuredDelta);
   });
 }
@@ -113,7 +110,7 @@ test('upward jitter preserves all checkpoint slots and contributes to the live e
   }
   assert.deepEqual(sample().checkpoints, checkpoints);
   assert.equal(estimate.observedRequests, 32);
-  assert.ok(Math.abs(estimate.estimateUsd - (32 * 2.6) / (0.9375 - 0.7109375)) < 1e-9);
+  assert.ok(Math.abs(estimate.estimateTokens - tokensFor(32) / (0.9375 - 0.7109375)) < 1e-3);
 });
 
 test('a gap after an uncheckpointed rise can still recover delayed peer usage', t => {
@@ -136,7 +133,7 @@ test('a gap after an uncheckpointed rise can still recover delayed peer usage', 
   const estimate = observe(afterDrop, requests, BASE + 4 * MINUTE);
   assert.equal(sample().hasRemoteGap, undefined);
   assert.equal(estimate.observedRequests, 3);
-  assert.ok(Math.abs(estimate.estimateUsd - 7.8 / (0.875 - afterDrop)) < 1e-9);
+  assert.ok(Math.abs(estimate.estimateTokens - tokensFor(3) / (0.875 - afterDrop)) < 1e-3);
 });
 
 test('quota cycle start keeps new requests when the old reset overlaps the nominal start', t => {
@@ -148,7 +145,6 @@ test('quota cycle start keeps new requests when the old reset overlaps the nomin
   const estimate = observe(0.95, requests, BASE + 13 * MINUTE, reset);
   assert.equal(estimate.cycleStartMs, BASE);
   assert.equal(estimate.observedRequests, 3);
-  assert.ok(Math.abs(estimate.observedCostUsd - 7.8) < 1e-9);
 });
 
 test('quota cycle start ignores same-cycle reset timestamp drift', t => {
@@ -160,7 +156,7 @@ test('quota cycle start ignores same-cycle reset timestamp drift', t => {
   const estimate = observe(0.949, requests, BASE + MINUTE * 61, reset);
   assert.equal(estimate.cycleStartMs, BASE);
   assert.equal(estimate.observedRequests, 3);
-  assert.ok(Math.abs(estimate.estimateUsd - 7.8 / 0.051) < 1e-9);
+  assert.ok(Math.abs(estimate.estimateTokens - tokensFor(3) / 0.051) < 1e-3);
 });
 
 test('quota cycle start ignores an old receipt sampled after its own reset', t => {
@@ -184,7 +180,7 @@ test('quota cycle start keeps clipping at the last valid observation on an early
   const estimate = observe(0.97, oldRequests, 6_000, newReset);
   assert.equal(estimate.cycleStartMs, 5_000);
   assert.equal(estimate.observedRequests, 0);
-  assert.equal(estimate.estimateUsd, null);
+  assert.equal(estimate.estimateTokens, null);
 });
 
 test('delayed peer requests fill an unexplained mid-cycle drop after tracker reload', t => {
@@ -194,7 +190,7 @@ test('delayed peer requests fill an unexplained mid-cycle drop after tracker rel
 
   observe(0.875, local);
   const delayed = observe(0.8125, local, BASE + MINUTE);
-  assert.equal(delayed.estimateUsd, null);
+  assert.equal(delayed.estimateTokens, null);
   assert.equal(sample().hasRemoteGap, true);
   assert.equal(sample().remoteGapLocked, undefined);
   assert.deepEqual(sample().checkpoints.map(cp => cp.observedRequests), [3, 3]);
@@ -204,7 +200,6 @@ test('delayed peer requests fill an unexplained mid-cycle drop after tracker rel
   assert.equal(sample().remoteGapLocked, undefined);
   assert.deepEqual(sample().checkpoints.map(cp => cp.observedRequests), [3, 6]);
   assert.equal(recovered.observedRequests, 3);
-  assert.ok(Math.abs(recovered.estimateUsd - 124.8) < 1e-9);
   assert.equal(recovered.estimateTokens, 50_400_000);
 });
 
@@ -223,7 +218,7 @@ test('successive zero-request checkpoints can recover once both receive delayed 
   assert.equal(sample().hasRemoteGap, undefined);
   assert.deepEqual(sample().checkpoints.map(cp => cp.observedRequests), [1, 4]);
   assert.equal(recovered.observedRequests, 3);
-  assert.ok(Math.abs(recovered.estimateUsd - 499.2) < 1e-9);
+  assert.ok(Math.abs(recovered.estimateTokens - tokensFor(192)) < 1e-3);
 });
 
 test('requests billed after an unexplained drop cannot clear it or calibrate the full cycle', t => {
@@ -236,7 +231,6 @@ test('requests billed after an unexplained drop cannot clear it or calibrate the
   const estimate = observe(0.8125, later, BASE + 2 * MINUTE);
   assert.equal(sample().hasRemoteGap, true);
   assert.equal(sample().remoteGapLocked, undefined);
-  assert.equal(estimate.estimateUsd, null);
   assert.equal(estimate.estimateTokens, null);
 });
 
@@ -268,7 +262,7 @@ test('the gap locks only when the checkpoint needed to explain it is evicted', t
   assert.equal(sample().hasRemoteGap, true);
   assert.equal(sample().remoteGapLocked, true);
   assert.equal(estimate.observedRequests, 15);
-  assert.ok(Math.abs(estimate.estimateUsd - 83.2) < 1e-9);
+  assert.ok(Math.abs(estimate.estimateTokens - tokensFor(32)) < 1e-3);
 });
 
 test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while default false isolates by email (#237)', t => {
@@ -294,10 +288,10 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
     familyPeer(BASE + 30_000, { accountEmail: '', isSshPeer: true })
   ];
   const isolatedTracker = createQuotaTracker(isolatedDir);
-  isolatedTracker.observe(isolatedGroups(0.875), local, RATES, BASE, EMAIL);
-  const isolatedSecond = isolatedTracker.observe(isolatedGroups(0.8125), [...local, ...familyPeers], RATES, BASE + MINUTE, EMAIL);
+  isolatedTracker.observe(isolatedGroups(0.875), local, BASE, EMAIL);
+  const isolatedSecond = isolatedTracker.observe(isolatedGroups(0.8125), [...local, ...familyPeers], BASE + MINUTE, EMAIL);
   for (const est of isolatedSecond.estimates) {
-    assert.equal(est.estimateUsd, null, 'default isolation must drop other-email and unattributed SSH peer requests');
+    assert.equal(est.estimateTokens, null, 'default isolation must drop other-email and unattributed SSH peer requests');
     assert.equal(est.observedRequests, 0);
   }
   const isolatedSamples = JSON.parse(readFileSync(join(isolatedDir, 'quota-samples.json'), 'utf8'));
@@ -307,14 +301,12 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
   const recovered = createQuotaTracker(isolatedDir).observe(
     isolatedGroups(0.8125),
     [...local, ...familyPeers],
-    RATES,
     BASE + 2 * MINUTE,
     EMAIL,
     { sharedQuotaPool: true }
   );
   for (const est of recovered.estimates) {
     assert.equal(est.observedRequests, 3);
-    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
     assert.equal(est.estimateTokens, 50_400_000);
   }
   const recoveredSamples = JSON.parse(readFileSync(join(isolatedDir, 'quota-samples.json'), 'utf8'));
@@ -327,7 +319,6 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
   const firstPooled = pooledTracker.observe(
     isolatedGroups(0.875),
     local,
-    RATES,
     BASE,
     EMAIL,
     { sharedQuotaPool: true }
@@ -336,15 +327,12 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
   const secondPooled = pooledTracker.observe(
     isolatedGroups(0.8125),
     [...local, ...familyPeers],
-    RATES,
     BASE + MINUTE,
     EMAIL,
     { sharedQuotaPool: true, resolveAccountEmail: req => req.accountEmail || '' }
   );
   for (const est of secondPooled.estimates) {
     assert.equal(est.observedRequests, 3);
-    assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
-    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
     assert.equal(est.estimateTokens, 50_400_000);
   }
   const pooledSamples = JSON.parse(readFileSync(join(pooledDir, 'quota-samples.json'), 'utf8'));
@@ -354,15 +342,13 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
   const backToIsolated = createQuotaTracker(pooledDir).observe(
     isolatedGroups(0.8125),
     [...local, ...familyPeers],
-    RATES,
     BASE + 2 * MINUTE,
     EMAIL,
     { sharedQuotaPool: false }
   );
   for (const est of backToIsolated.estimates) {
     assert.equal(est.observedRequests, 3);
-    assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
-    assert.ok(Math.abs(est.estimateUsd - (7.8 / 0.1875)) < 1e-9);
+    assert.ok(Math.abs(est.estimateTokens - tokensFor(3) / 0.1875) < 1e-3);
   }
 });
 

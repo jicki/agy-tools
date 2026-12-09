@@ -152,7 +152,7 @@ test('atomicWriteFile enforces mode 0o600, supports Buffer and compact JSON, and
     settings.set({ compact: false });
     const quota = createQuotaTracker(storeDir);
     quota.recordAccount('user@example.com', 1000);
-    quota.observe([], [], [], 1000, 'user@example.com');
+    quota.observe([], [], 1000, 'user@example.com');
 
     const leftovers = readdirSync(storeDir).filter(name => name.endsWith('.tmp'));
     assert.deepEqual(leftovers, [], `Migrated stores must leave zero .tmp files, found: ${leftovers.join(', ')}`);

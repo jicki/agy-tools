@@ -1741,7 +1741,7 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
     return { memoizedProps: { container: { steps: [{ step: { case: 'userInput' }, metadata: { index: 0 } }] } }, return: null };
   };
 
-  let stateVersion = 1, turnCost = null;
+  let stateVersion = 1;
   let stateRequests = 0;
   const makeStateReply = () => ({
     conversationId: 'conv-long-51',
@@ -1750,7 +1750,7 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
     contextWindow: { usedTokens: 42000 * stateVersion, maxTokens: 1000000, usedPercent: 4.2 * stateVersion, inputTokens: 1000, cacheReadTokens: 41000, categories: [] },
     telemetry: { turnCount: 1, stepCount: 5, totalTokens: 45000 * stateVersion, requestCount: 2, errorCount: 0, toolCount: 1, tps: 88, latestTps: 88, cacheHitPercent: 97.6 },
     progress: { status: 'complete', phase: 'done', phaseDetail: '', toolCount: 1, recentActivity: [], tasks: [] },
-    turns: [{ turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 4, status: turnStatus, costUsd: turnCost, thinkingTokens, shortModel: 'Fixture', completedAtIso: '2026-11-25T00:00:00Z', durationMs: 4200, toolCalls: [] }],
+    turns: [{ turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 4, status: turnStatus, thinkingTokens, shortModel: 'Fixture', completedAtIso: '2026-11-25T00:00:00Z', durationMs: 4200, toolCalls: [] }],
     requests: [{ id: 'req-1', timestampMs: 1_795_699_995_000 }],
     errors: [],
     settings: { turnMeta: footerEnabled, enabled: true, contextRing: true, speedStats: true, timing: true, responseBranch: true, language: 'zh-CN' }
@@ -1804,9 +1804,6 @@ test('long-conversation polling skips ring re-renders, completed response fiber 
     await new Promise(r => setTimeout(r, 20));
   };
   const footerMount = () => actionRow.children.filter(n => n.isConnected && n.dataset.agyPowertoolsRoot === 'turn-meta');
-  turnCost = 0.0035;
-  await poll();
-  assert.match(footers.at(-1), /费用: \$0\.0035/);
   thinkingTokens = 17;
   await poll();
   assert.match(footers.at(-1), /17/);
@@ -1889,7 +1886,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   const compactTurn = {
     turnNumber: 1, stepIndexStart: 5, stepIndexEnd: 8, status: 'complete', isCompactionTurn: true, compactionCount: 2,
     shortModel: 'Hydrogen', modelName: 'Gemini 4 Hydrogen (High)', newInputTokens: 2000, cacheReadTokens: 8000,
-    totalInputTokens: 10000, outputTokens: 300, thinkingTokens: 10, cacheHitPercent: 80, durationMs: 2500, costUsd: 0.0035
+    totalInputTokens: 10000, outputTokens: 300, thinkingTokens: 10, cacheHitPercent: 80, durationMs: 2500
   };
   let turns = [{ turnNumber: 1, stepIndexStart: 5, stepIndexEnd: 8, status: 'complete', modelName: 'Gemini 4 Neon', shortModel: 'Neon' }];
   p.context.__agyInitialSettings = settings;
@@ -1933,7 +1930,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   assert.match(css, /\[data-agy-powertools-root="compact-turn-meta"\]\{[^}]*justify-content:flex-end[^}]*text-align:right/);
   assert.match(initial.tree.props.className, /justify-end/);
   const text = tree => typeof tree === 'string' ? tree : (tree?.children || []).map(text).filter(Boolean).join(' ');
-  assert.match(text(initial.tree), /Compact Hydrogen Cache 80% In 10\.0k \/ Out 300 \$0\.0035/);
+  assert.match(text(initial.tree), /Compact Hydrogen Cache 80% In 10\.0k \/ Out 300$/);
   assert.doesNotMatch(text(initial.tree), /\u00b7/);
   const tooltip = initial.tree.props['data-pt-tip'];
   assert.match(tooltip, /Context compaction\nModel: Gemini 4 Hydrogen \(High\)/);
@@ -2650,10 +2647,9 @@ test('Issue #89: composer ring skips re-renders on popover-only changes while op
     await new Promise(r => setTimeout(r, 20));
   };
 
-  // Mutate popover-only fields (stepCount, toolCount, costUsd, cacheReadTokens, peakTps, compactions)
+  // Mutate popover-only fields (stepCount, toolCount, cacheReadTokens, peakTps, compactions)
   // while keeping closed composer trigger values (usedPercent, compactedPending, latestTps) unchanged.
   const rendersBeforePopoverChanges = ringRenders;
-  serverState.costUsd = 0.42;
   serverState.contextWindow.cacheReadTokens = 48500;
   serverState.contextWindow.inputTokens = 1500;
   serverState.contextWindow.compactions = 1;
@@ -2674,7 +2670,6 @@ test('Issue #89: composer ring skips re-renders on popover-only changes while op
   const freshStatsText = collectText(statsDetailsEl.type(statsDetailsEl.props));
   assert.match(freshStatsText, /1 \/ 14/);
   assert.match(freshStatsText, /92\.0k/);
-  assert.match(freshStatsText, /\$0\.42/);
   assert.match(freshStatsText, /112 tok\/s/);
 
   // Subagent ContextDetails must keep using its own passed stats rather than main conversation state
@@ -2701,33 +2696,6 @@ test('Issue #89: composer ring skips re-renders on popover-only changes while op
   serverState.telemetry.latestTps = 72;
   await poll();
   assert.equal(ringRenders, rendersBeforePopoverChanges + 3);
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('PR #92: pricing.refresh uses an 18000 ms RPC timeout', async () => {
-  const p = page(true);
-  const timeoutByMethod = new Map();
-  let pendingMs = 0;
-  p.context.setTimeout = (_fn, ms) => { pendingMs = ms; return 1; };
-  let capturedEnv = null;
-  p.context.__agyPanels = env => { capturedEnv = env; return { dispose() {} }; };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    if (!timeoutByMethod.has(req.method)) timeoutByMethod.set(req.method, pendingMs);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, { ok: true }));
-  };
-  p.context.__agyInitialSettings = { enabled: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-
-  for (const method of ['pricing.refresh', 'settings.export']) {
-    pendingMs = 0;
-    await capturedEnv.request(method, { version: '2.17.0' });
-  }
-  assert.equal(timeoutByMethod.get('pricing.refresh'), 18000);
-  assert.equal(timeoutByMethod.get('settings.export'), 10000);
 
   p.context.__agyPowertools.dispose();
 });
@@ -4167,7 +4135,7 @@ test('Settings macDirectLauncher row renders only on macOS, toggles Create vs Re
   errMac.panels.dispose();
 });
 
-test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬/億, and moneyText converts USD/CNY live across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
+test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬/億, across SessionStatsDetails, ContextDetails, and ResponseTurnMeta', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-fmt';
   p.context.__agyToZhTw = toZhTw;
@@ -4223,12 +4191,10 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
     return [];
   };
 
-  let stored = { enabled: true, contextRing: true, speedStats: true, timing: true, turnMeta: true, language: 'zh-CN', tokenUnit: 'compact', currency: 'USD' };
-  let serverFxRate;
+  let stored = { enabled: true, contextRing: true, speedStats: true, timing: true, turnMeta: true, language: 'zh-CN', tokenUnit: 'compact' };
   const sampleState = {
     conversationId: 'conv-fmt',
     modelName: 'Gemini 4 Carbon',
-    costUsd: 10.5,
     contextWindow: {
       usedPercent: 24,
       usedTokens: 237700,
@@ -4277,8 +4243,7 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
       thinkingTokens: 0,
       cacheHitPercent: 96,
       requestCount: 2,
-      tps: 58,
-      costUsd: 0.0008
+      tps: 58
     }],
     requests: [],
     errors: []
@@ -4291,7 +4256,6 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
       else if (req.method === 'settings.set') { stored = { ...stored, ...req.settings }; p.context.__agyPowertoolsReceive(req.id, { ...stored }); }
       else if (req.method === 'state') {
         const reply = JSON.parse(JSON.stringify(sampleState));
-        if (serverFxRate != null) reply.fxRate = serverFxRate;
         p.context.__agyPowertoolsReceive(req.id, reply);
       }
       else p.context.__agyPowertoolsReceive(req.id, { ok: true });
@@ -4312,24 +4276,21 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
     return '';
   };
 
-  // 1. Default zh-CN + compact + USD: hours carry, >=1e9 carries to B, USD formatted
+  // 1. Default zh-CN + compact: hours carry, >=1e9 carries to B
   let ringText = collectText(renderedByKind.get('ring'));
   let compText = collectText(renderedByKind.get('completion'));
   let metaText = collectText(renderedByKind.get('turn-meta'));
   assert.match(ringText, /1\.18B/);
   assert.match(ringText, /14\.2M/);
   assert.match(ringText, /237\.7k/);
-  assert.match(ringText, /\$10\.50/);
   assert.match(ringText, /21小时53分18秒/);
   assert.match(ringText, /2分5秒/);
   assert.match(ringText, /42秒/);
   assert.match(compText, /用时 21小时53分18秒/);
-  assert.match(metaText, /\$0\.0008/);
   assert.doesNotMatch(`${ringText} ${compText} ${metaText}`, /[\u00b7\u2022\u2027\u30fb]/);
 
-  // 2. Switch to zh-CN + zh units + CNY with absent live FX rate -> uses silent 6.7 fallback
-  assert.equal(capturedEnv.fxRate(), 6.7);
-  await capturedEnv.change({ tokenUnit: 'zh', currency: 'CNY' });
+  // 2. Switch to zh-CN + zh units
+  await capturedEnv.change({ tokenUnit: 'zh' });
   ringText = collectText(renderedByKind.get('ring'));
   metaText = collectText(renderedByKind.get('turn-meta'));
   assert.match(ringText, /11\.83亿/);
@@ -4337,64 +4298,34 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
   assert.match(ringText, /23\.77万 \/ 100万/);
   assert.match(ringText, /\b8540\b/);
   assert.match(ringText, /\b381\b/);
-  assert.match(ringText, /¥70\.35/);
   assert.match(metaText, /23\.77万/);
   assert.match(metaText, /1\.5万/);
-  assert.match(metaText, /¥0\.0054/);
   assert.doesNotMatch(`${ringText} ${metaText}`, /[\u00b7\u2022\u2027\u30fb]/);
 
-  // 2b. Live FX broadcast (7.5) updates rendered CNY prices silently and instantaneously
-  p.context.__agyPowertoolsSetFxRate(7.5);
-  assert.equal(capturedEnv.fxRate(), 7.5);
-  ringText = collectText(renderedByKind.get('ring'));
-  metaText = collectText(renderedByKind.get('turn-meta'));
-  assert.match(ringText, /¥78\.75/);
-  assert.match(metaText, /¥0\.0060/);
-
-  // 3. Switch to zh-TW + zh units + CNY with state-delivered live FX rate 7.2: Traditional 小時 / 億 / 萬
-  serverFxRate = 7.2;
+  // 3. Switch to zh-TW + zh units: Traditional 小時 / 億 / 萬
   await capturedEnv.change({ language: 'zh-TW' });
   await capturedEnv.refreshState();
-  assert.equal(capturedEnv.fxRate(), 7.2);
   ringText = collectText(renderedByKind.get('ring'));
   compText = collectText(renderedByKind.get('completion'));
   assert.match(ringText, /21小時53分18秒/);
   assert.match(ringText, /11\.83億/);
   assert.match(ringText, /23\.77萬 \/ 100萬/);
-  assert.match(ringText, /¥75\.60/);
   assert.match(compText, /21小時53分18秒/);
 
-  // 4. Switch to en + compact + USD: 21h 53m 18s / 2m 5s / 42s / 1.18B / $10.50
-  await capturedEnv.change({ language: 'en', tokenUnit: 'compact', currency: 'USD' });
+  // 4. Switch to en + compact: 21h 53m 18s / 2m 5s / 42s / 1.18B
+  await capturedEnv.change({ language: 'en', tokenUnit: 'compact' });
   ringText = collectText(renderedByKind.get('ring'));
   compText = collectText(renderedByKind.get('completion'));
   assert.match(ringText, /21h 53m 18s/);
   assert.match(ringText, /2m 5s/);
   assert.match(ringText, /42s/);
   assert.match(ringText, /1\.18B/);
-  assert.match(ringText, /\$10\.50/);
   assert.match(compText, /Worked for 21h 53m 18s/);
 
-  // 5. Zero-decimal JPY & live multi-currency FX broadcast (JPY + THB) and Thai duration formatting
-  await capturedEnv.change({ language: 'th', tokenUnit: 'compact', currency: 'JPY' });
+  // 5. Thai duration formatting
+  await capturedEnv.change({ language: 'th', tokenUnit: 'compact' });
   ringText = collectText(renderedByKind.get('ring'));
-  metaText = collectText(renderedByKind.get('turn-meta'));
   assert.match(ringText, /21 ชม\. 53 น\. 18 วิ/);
-  assert.match(ringText, /¥1,575/);
-  assert.match(metaText, /¥0\.12/);
-  p.context.__agyPowertoolsSetFxRate(7.4, { CNY: 7.4, JPY: 160, THB: 35, EUR: 0.90 });
-  assert.equal(capturedEnv.fxRates().JPY, 160);
-  assert.equal(capturedEnv.fxRates().THB, 35);
-  ringText = collectText(renderedByKind.get('ring'));
-  metaText = collectText(renderedByKind.get('turn-meta'));
-  assert.match(ringText, /¥1,680/);
-  assert.match(metaText, /¥0\.13/);
-  await capturedEnv.change({ currency: 'THB' });
-  ringText = collectText(renderedByKind.get('ring'));
-  assert.match(ringText, /฿367\.50/);
-  await capturedEnv.change({ currency: 'EUR' });
-  ringText = collectText(renderedByKind.get('ring'));
-  assert.match(ringText, /€9\.45/);
   p.context.__agyPowertools.dispose();
 });
 
@@ -5565,7 +5496,6 @@ test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under
     options: () => opts,
     revision: () => 1,
     subscribe: () => () => {},
-    fxRate: () => 6.7,
     capabilities: () => ({}),
     settingsError: () => '',
     customFontError: () => '',
@@ -5945,7 +5875,6 @@ test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step 
   assert.ok(statsTextBefore.includes('68.5 tok/s'));
   assert.ok(statsTextBefore.includes('91 tok/s'));
   assert.ok(statsTextBefore.includes('4 / 18'));
-  assert.ok(statsTextBefore.includes('$0.25'));
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(statsTextBefore), false);
 
   // Pointer hover near left edge picks first point of the last-14 slice (request #5, tps = 40 + 4*3 = 52, cacheHit = 90%)
@@ -7781,7 +7710,7 @@ test('PR #164 Office Preview lazy-loads only when enabled, guards in-flight ensu
   assert.equal(p.context.__agyLoadOfficeVendor, undefined);
 });
 
-test('Overview model statistics table displays Avg TTFT column after Cost with buffered-tail filtering, en/zh-CN headers, and dash for missing samples', () => {
+test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, en/zh-CN headers, and dash for missing samples', () => {
   const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardSrc = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/\bexport\s+/g, '');
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -7995,7 +7924,8 @@ test('Overview model statistics table displays Avg TTFT column after Cost with b
   const enTable = findById(enTree, 'agy-model-statistics');
   assert.ok(enTable);
   const enHeaders = collectByTag(enTable, 'th').map(th => textOf(th).trim());
-  const costIdx = enHeaders.indexOf('Cost');
+  assert.equal(enHeaders.includes('Cost'), false);
+  const costIdx = enHeaders.indexOf('Cache hit');
   assert.ok(costIdx >= 0);
   assert.equal(enHeaders[costIdx + 1], 'Avg TTFT');
   assert.equal(enHeaders[costIdx + 2], 'Average speed');
@@ -8014,7 +7944,8 @@ test('Overview model statistics table displays Avg TTFT column after Cost with b
   slotIdx = 0;
   const zhTree = expand({ type: panels.Overview, props: { dashboard: dashboardData }, children: [] });
   const zhHeaders = collectByTag(findById(zhTree, 'agy-model-statistics'), 'th').map(th => textOf(th).trim());
-  const zhCostIdx = zhHeaders.indexOf('费用');
+  assert.equal(zhHeaders.includes('费用'), false);
+  const zhCostIdx = zhHeaders.indexOf('缓存命中');
   assert.ok(zhCostIdx >= 0);
   assert.equal(zhHeaders[zhCostIdx + 1], '平均首字');
   assert.equal(zhHeaders[zhCostIdx + 2], '平均速度');
@@ -8789,7 +8720,7 @@ test('Composer telemetry polish: <0.1% label, logarithmic SpeedIcon dial, thinki
   p.context.__agyPowertools.dispose();
 });
 
-test('Issue #264 composer popovers: context children accordion, TTFT quantiles, sparkline details, retries, cache savings, and multi-model breakdown', async () => {
+test('Issue #264 composer popovers: context children accordion, TTFT quantiles, sparkline details, retries, and multi-model breakdown', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-264';
   const flexParent = { children: [], style: {}, append() {}, insertBefore() {} };
@@ -8839,18 +8770,14 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   p.context.__agyNativeAdapter.wrap = el => el;
   p.context.__agyNativeAdapter.installPage = () => true;
   p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-264';
-  p.context.__agyFxRates = { CNY: 7.2 };
-  p.context.__agyFxRate = 7.2;
 
   const baseTs = Date.UTC(2026, 10, 28, 12, 0, 0);
   const richState = {
     conversationId: 'conv-264',
     modelName: 'Gemini 4 Neon (High)',
-    costUsd: 0.45,
-    cacheSavingsUsd: 1.5,
     modelBreakdown: [
-      { id: 'gemini-4-neon', modelName: 'Gemini 4 Neon (High)', shortName: 'Neon', requestCount: 3, totalTokens: 180000, avgTps: 112.4, costUsd: 0.35 },
-      { id: 'gemini-4-hydrogen', modelName: 'Gemini 4 Hydrogen (High)', shortName: 'Hydrogen', requestCount: 2, totalTokens: 64000, avgTps: 168.0, costUsd: 0.1 }
+      { id: 'gemini-4-neon', modelName: 'Gemini 4 Neon (High)', shortName: 'Neon', requestCount: 3, totalTokens: 180000, avgTps: 112.4 },
+      { id: 'gemini-4-hydrogen', modelName: 'Gemini 4 Hydrogen (High)', shortName: 'Hydrogen', requestCount: 2, totalTokens: 64000, avgTps: 168.0 }
     ],
     contextWindow: {
       usedTokens: 120000,
@@ -8925,7 +8852,7 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
     errors: []
   };
 
-  let currentSettings = { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN', currency: 'USD' };
+  let currentSettings = { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN' };
   let envRef = null;
   p.context.__agyPanels = value => { envRef = value; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
   p.context.__agyPowertoolsHost = raw => {
@@ -9023,12 +8950,12 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-dist').length, 0);
   assert.equal(ttftRow.props['data-pt-tip'], '最近 310ms | P50 410ms | P90 1.4秒 | 均值 520ms');
 
-  // Cache savings surfaced cleanly in tooltips (no protruding sub-row under Cache hit)
-  const costRow = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-cost-row')[0];
+  // No cost row or cache-savings tooltip remains in the stats popover
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-cost-row').length, 0);
   const cacheRow = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-cache-row')[0];
+  assert.ok(cacheRow);
+  assert.equal(cacheRow.props['data-pt-tip'], undefined);
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-cache-savings').length, 0);
-  assert.ok(costRow.props['data-pt-tip'].includes('缓存预估节省') && costRow.props['data-pt-tip'].includes('$1.50'));
-  assert.ok(cacheRow.props['data-pt-tip'].includes('缓存预估节省') && cacheRow.props['data-pt-tip'].includes('$1.50'));
 
   // Auto retries (>0 shown with latest error tooltip)
   const retriesRow = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-retries-row')[0];
@@ -9047,8 +8974,9 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-models-toggle')[0].props['aria-expanded'], true);
   const modelsList = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-models-list')[0];
   const modelsText = collectText(modelsList);
-  assert.ok(modelsText.includes('Neon') && modelsText.includes('$0.35'));
-  assert.ok(modelsText.includes('Hydrogen') && modelsText.includes('$0.10'));
+  assert.ok(modelsText.includes('Neon') && modelsText.includes('180.0k'));
+  assert.ok(modelsText.includes('Hydrogen') && modelsText.includes('64.0k'));
+  assert.equal(/\$|¥/.test(modelsText), false);
   const neonRow = findAll(modelsList, n => n.props?.['data-testid'] === 'agy-stats-model-row-gemini-4-neon')[0];
   assert.ok(neonRow.props['data-pt-tip'].includes('3 次请求') && neonRow.props['data-pt-tip'].includes('180.0k') && neonRow.props['data-pt-tip'].includes('112.4 tok/s'));
   const hydroRow = findAll(modelsList, n => n.props?.['data-testid'] === 'agy-stats-model-row-gemini-4-hydrogen')[0];
@@ -9098,21 +9026,16 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(detailAfterLeave.props['data-active'], undefined);
   assert.equal(collectText(findAll(detailAfterLeave, n => n.props?.['data-testid'] === 'agy-spark-detail-output')[0]), '输出 600');
 
-  // 3. Switch currency to CNY (rate 7.2) + English language: cache savings tooltip & model costs reformat to CNY and English labels render cleanly
-  await envRef.change({ currency: 'CNY', language: 'en' });
+  // 3. Switch to English: tooltips and labels render cleanly
+  await envRef.change({ language: 'en' });
   await new Promise(r => setTimeout(r, 20));
   statsTree = renderSlot('stats-264', statsDetailsEl);
-  const enCacheTip = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-cache-row')[0].props['data-pt-tip'];
-  assert.ok(enCacheTip.includes('Est. cache savings') && enCacheTip.includes('¥10.80'));
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-row')[0].props['data-pt-tip'], 'Last 310ms | P50 410ms | P90 1.4s | Avg 520ms');
-  assert.ok(collectText(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-stats-models-list')[0]).includes('¥2.52'));
 
-  // 4. Single-model, zero-retry, zero-savings, partial/NaN TTFT edge cases stay clean and uncluttered
+  // 4. Single-model, zero-retry, partial/NaN TTFT edge cases stay clean and uncluttered
   const cleanState = {
     conversationId: 'conv-264-clean',
     modelName: 'Gemini 4 Neon (High)',
-    costUsd: 0.12,
-    cacheSavingsUsd: 0,
     modelBreakdown: [],
     contextWindow: { usedTokens: 1000, maxTokens: 100000, usedPercent: 1, categories: [] },
     telemetry: {
@@ -9129,7 +9052,7 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-retries-row').length, 0);
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-cache-savings').length, 0);
   assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-models-section').length, 0);
-  assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-cost-row')[0].props['data-pt-tip'], undefined);
+  assert.equal(findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-cost-row').length, 0);
   const partialTtftTip = findAll(cleanTree, n => n.props?.['data-testid'] === 'agy-stats-ttft-row')[0].props['data-pt-tip'];
   assert.equal(partialTtftTip, 'P90 900ms | Avg 420ms');
   assert.equal(/NaN|null|undefined/.test(partialTtftTip), false);
@@ -10554,11 +10477,11 @@ test('chunked RPC replies reassemble end-to-end, dashboard uses 30s timeout and 
 
   const fullV1 = {
     dataVersion: 1,
-    fxRate: 7.2,
+    activeAccountEmail: 'alice@example.com',
     totalRequests: 1,
     totalErrors: 0,
     accountEmails: ['alice@example.com'],
-    requests: [{ id: 'r-1', projectName: '中文🚀项目', costUsd: 0.12 }],
+    requests: [{ id: 'r-1', projectName: '中文🚀项目' }],
     errors: [{ id: 'e-1', error: 'rate limit' }],
     days: [{ day: '2026-12-05', requests: 1 }]
   };
@@ -10583,7 +10506,7 @@ test('chunked RPC replies reassemble end-to-end, dashboard uses 30s timeout and 
     queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, {
       unchanged: true,
       dataVersion: 1,
-      fxRate: 7.35,
+      activeAccountEmail: 'bob@example.com',
       totalRequests: 1,
       totalErrors: 0
     }));
@@ -10591,7 +10514,7 @@ test('chunked RPC replies reassemble end-to-end, dashboard uses 30s timeout and 
   const r2 = await env.loadDashboard(false, { refreshQuota: false });
   assert.equal(dashRequests[1].knownDataVersion, 1);
   assert.equal(Object.hasOwn(r2, 'unchanged'), false);
-  assert.equal(r2.fxRate, 7.35);
+  assert.equal(r2.activeAccountEmail, 'bob@example.com');
   assert.equal(r2.requests, cachedRequestsRef);
   assert.equal(r2.errors, cachedErrorsRef);
   assert.equal(r2.accountEmails, cachedEmailsRef);
@@ -10599,7 +10522,7 @@ test('chunked RPC replies reassemble end-to-end, dashboard uses 30s timeout and 
 
   const fullV99 = {
     dataVersion: 99,
-    fxRate: 7.4,
+    activeAccountEmail: 'carol@example.com',
     totalRequests: 1,
     totalErrors: 0,
     accountEmails: ['bob@example.com'],

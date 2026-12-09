@@ -8,8 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseSessionData, exportTranscript, resolveConversationId } from '../sidecars/inspector/main.mjs';
 import { decodeGeneration } from '../lib/database.mjs';
 import { fields } from '../lib/protobuf.mjs';
-import { isHubTarget, findIdentifier, pricedSession } from '../lib/native-host.mjs';
-import { createPricingStore } from '../lib/pricing.mjs';
+import { isHubTarget, findIdentifier } from '../lib/native-host.mjs';
 
 const varint = value => { const a=[]; let n=BigInt(value); do { let b=Number(n&127n); n>>=7n; if(n)b|=128; a.push(b); } while(n); return Buffer.from(a); };
 const integer = (n,value) => Buffer.concat([varint(n*8),varint(value)]);
@@ -252,7 +251,7 @@ test('parseSessionData applies buffered-tail guard and computes robust peakTps p
   }
 });
 
-test('parseSessionData and pricedSession count CHECKPOINT compaction tokens and session cost without dragging decode speed or inflating per-turn cost', () => {
+test('parseSessionData counts CHECKPOINT compaction tokens without dragging decode speed', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-session-cp-'));
   const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = root;
@@ -332,16 +331,6 @@ test('parseSessionData and pricedSession count CHECKPOINT compaction tokens and 
     assert.equal(parsed.telemetry.tps, Number(((300 + 600) * 1000 / (3000 + 4000)).toFixed(1)));
     assert.equal(parsed.telemetry.latestTps, 150);
     assert.equal(parsed.telemetry.peakTps, 150);
-
-    const rates = createPricingStore(join(root, 'plugin_data', 'agy-powertools')).get().rates;
-    const priced = pricedSession(parsed, rates, { pricingMode: 'standard' });
-    const expectedTurn1Cost = ((4000 + 2000) * 3 + (400000 + 20000) * 0.15 + (300 + 600) * 15) / 1e6;
-    const expectedCpCost = ((300000 + 200000) * 1.5 + (3000 + 4000) * 7.5) / 1e6;
-    // Per-turn cost stays aligned with per-turn tokens (does NOT include mid-turn compaction cost)
-    assert.ok(Math.abs(priced.turns[0].costUsd - expectedTurn1Cost) < 1e-9);
-    assert.equal(priced.turns[1].costUsd, null);
-    // Session total cost includes both regular turns and all compaction calls
-    assert.ok(Math.abs(priced.costUsd - (expectedTurn1Cost + expectedCpCost)) < 1e-9);
   } finally {
     if (previous === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
     else process.env.ANTIGRAVITY_APP_DATA_DIR = previous;

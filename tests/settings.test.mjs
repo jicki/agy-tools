@@ -10,7 +10,6 @@ import {
   COMPOSER_HALO_TONES,
   COMPOSER_INDICATOR_TONES,
   createSettingsStore,
-  CURRENCIES,
   DEFAULT_SETTINGS,
   detectSystemLanguage,
   exportSettingsPayload,
@@ -202,27 +201,19 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ overviewRange: '24h' }); assert.equal(store.get().overviewRange, '24h');
     store.set({ overviewRange: 'today' }); assert.equal(store.get().overviewRange, 'today');
     store.set({ overviewRange: 'weeklyQuota' }); assert.equal(store.get().overviewRange, 'weeklyQuota');
-    assert.equal(DEFAULT_SETTINGS.pricingMode, 'standard');
-    assert.equal(store.get().pricingMode, 'standard');
-    store.set({ pricingMode: 'promo' }); assert.equal(store.get().pricingMode, 'promo');
-    store.set({ pricingMode: 'standard' }); assert.equal(store.get().pricingMode, 'standard');
     assert.deepEqual([...TOKEN_UNITS], ['compact', 'zh']);
-    assert.deepEqual([...CURRENCIES], ['USD', 'CNY', 'HKD', 'TWD', 'EUR', 'GBP', 'JPY', 'KRW', 'THB', 'SGD', 'CAD', 'AUD', 'BRL', 'TRY', 'VND', 'RUB']);
     assert.equal(DEFAULT_SETTINGS.tokenUnit, 'compact');
-    assert.equal(DEFAULT_SETTINGS.currency, 'USD');
+    assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'currency'), false);
+    assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'pricingMode'), false);
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'cnyRate'), false);
-    for (const currency of CURRENCIES) {
-      store.set({ currency });
-      assert.equal(store.get().currency, currency);
-    }
-    store.set({ tokenUnit: 'zh', currency: 'CNY' });
+    store.set({ tokenUnit: 'zh' });
     assert.equal(store.get().tokenUnit, 'zh');
-    assert.equal(store.get().currency, 'CNY');
-    // Legacy settings.json containing removed keys (cnyRate, sessionSearch, externalNativeWakeup) loads cleanly,
+    // Legacy settings.json containing removed keys (cnyRate, currency, pricingMode, sessionSearch, externalNativeWakeup) loads cleanly,
     // and legacy includeT3Acp/includeOrcaAcp without includeExternalAcp auto-migrates includeExternalAcp to true.
-    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ ...store.get(), cnyRate: 7.2, sessionSearch: false, externalNativeWakeup: false }, null, 2));
+    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ ...store.get(), cnyRate: 7.2, currency: 'CNY', pricingMode: 'promo', sessionSearch: false, externalNativeWakeup: false }, null, 2));
     const legacyLoaded = store.get();
-    assert.equal(legacyLoaded.currency, 'CNY');
+    assert.equal(Object.hasOwn(legacyLoaded, 'currency'), false);
+    assert.equal(Object.hasOwn(legacyLoaded, 'pricingMode'), false);
     assert.equal(Object.hasOwn(legacyLoaded, 'cnyRate'), false);
     assert.equal(Object.hasOwn(legacyLoaded, 'sessionSearch'), false);
     assert.equal(Object.hasOwn(legacyLoaded, 'externalNativeWakeup'), false);
@@ -231,7 +222,7 @@ test('settings persist, merge safely, and reject unknown options without changin
     assert.equal(store.get().includeExternalAcp, true);
     store.set({ includeExternalAcp: false, includeT3Acp: false, includeOrcaAcp: false });
     assert.equal(store.get().includeExternalAcp, false);
-    store.set({ tokenUnit: 'compact', currency: 'USD' });
+    store.set({ tokenUnit: 'compact' });
     store.set({ enabled: false }); assert.equal(store.get().enabled, false);
     assert.equal(DEFAULT_SETTINGS.contextLimit, 0);
     store.set({language:'en',contextLimit:1000000});assert.equal(store.get().contextLimit,1000000);assert.equal(store.get().language,'en');
@@ -312,13 +303,13 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
     Object.keys(DEFAULT_SETTINGS).length - NON_PORTABLE_SETTING_KEYS.size
   );
 
-  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, sidebarRunningBeamStyle: 'pulse-outside', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60, sidebarRunningBeamSpeed: 75, tokenUnit: 'zh', currency: 'CNY', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', composerQuotaHaloTone: 'monochrome', pinOverview: true });
+  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, sidebarRunningBeamStyle: 'pulse-outside', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60, sidebarRunningBeamSpeed: 75, tokenUnit: 'zh', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', composerQuotaHaloTone: 'monochrome', pinOverview: true });
   assert.equal(cleanExport.settings.sidebarRunningBeamStyle, 'pulse-outside');
   assert.equal(cleanExport.settings.composerWorkingBeamSpeed, 150);
   assert.equal(cleanExport.settings.composerWorkingBeamThickness, 60);
   assert.equal(cleanExport.settings.sidebarRunningBeamSpeed, 75);
   assert.equal(cleanExport.settings.tokenUnit, 'zh');
-  assert.equal(cleanExport.settings.currency, 'CNY');
+  assert.equal(Object.hasOwn(cleanExport.settings, 'currency'), false);
   assert.equal(cleanExport.settings.composerIndicatorTone, 'muted');
   assert.equal(cleanExport.settings.composerIndicatorCompact, true);
   assert.equal(cleanExport.settings.composerQuota, true);
@@ -327,14 +318,13 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
   assert.equal(cleanExport.settings.pinOverview, true);
   assert.equal(Object.hasOwn(cleanExport.settings, 'cnyRate'), false);
 
-  // Roundtrip sidebarRunningBeamStyle + beam speeds + tokenUnit/currency + Issue #114/#115/#116 keys through sanitizeImportedSettings; legacy keys are cleanly skipped
+  // Roundtrip sidebarRunningBeamStyle + beam speeds + tokenUnit + Issue #114/#115/#116 keys through sanitizeImportedSettings; legacy keys are cleanly skipped
   const beamRoundtrip = sanitizeImportedSettings(JSON.stringify({ ...cleanExport, settings: { ...cleanExport.settings, cnyRate: 7.2 } }));
   assert.equal(beamRoundtrip.patch.sidebarRunningBeamStyle, 'pulse-outside');
   assert.equal(beamRoundtrip.patch.composerWorkingBeamSpeed, 150);
   assert.equal(beamRoundtrip.patch.composerWorkingBeamThickness, 60);
   assert.equal(beamRoundtrip.patch.sidebarRunningBeamSpeed, 75);
   assert.equal(beamRoundtrip.patch.tokenUnit, 'zh');
-  assert.equal(beamRoundtrip.patch.currency, 'CNY');
   assert.equal(beamRoundtrip.patch.composerIndicatorTone, 'muted');
   assert.equal(beamRoundtrip.patch.composerIndicatorCompact, true);
   assert.equal(beamRoundtrip.patch.composerQuota, true);
@@ -346,9 +336,9 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
   const beamInnerImport = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
-    settings: { sidebarRunningBeamStyle: 'pulse-inner', currency: 'JPY' }
+    settings: { sidebarRunningBeamStyle: 'pulse-inner' }
   });
-  assert.deepEqual(beamInnerImport.patch, { sidebarRunningBeamStyle: 'pulse-inner', currency: 'JPY' });
+  assert.deepEqual(beamInnerImport.patch, { sidebarRunningBeamStyle: 'pulse-inner' });
   const beamBadImport = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,

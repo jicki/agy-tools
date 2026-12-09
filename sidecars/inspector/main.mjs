@@ -7,7 +7,6 @@ import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
-import { createExchangeRateStore } from '../../lib/pricing.mjs';
 import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 
@@ -26,9 +25,6 @@ const isDirectRun = (() => {
 if (isDirectRun) {
   const paths = installationPaths();
   const settings = createSettingsStore(paths.data);
-  const fxStore = createExchangeRateStore(paths.data, { home: paths.home, env: process.env });
-  const initCurrency = settings.get().currency;
-  if (initCurrency && initCurrency !== 'USD') void fxStore.refresh({ currency: initCurrency }).catch(() => {});
   const remoteSsh = isRemoteSshEnvironment();
   let sidecarOrigin = '';
   let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false;
@@ -52,7 +48,6 @@ if (isDirectRun) {
     settings,
     getSidecarOrigin: () => sidecarOrigin,
     dataDir: paths.data,
-    fxStore,
     home: paths.home,
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
     onDebugPortReady() {
@@ -116,7 +111,6 @@ if (isDirectRun) {
       const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
       const next = settings.set(nextPatch);
       if ((prev.officePreview && !next.officePreview) || (prev.enabled && !next.enabled)) stop.disposeOfficePreview?.();
-      if (next.currency && next.currency !== 'USD') void fxStore.refresh({ currency: next.currency }).catch(() => {});
       return next;
     },
     getAllowedWorkspaceRoots: () => remoteSsh ? [] : stop.getAllowedWorkspaceRoots(),

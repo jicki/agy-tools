@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { CDP_REPLY_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, pricedSession, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
+import { CDP_REPLY_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, buildSessionPayload, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
 
 import { DEFAULT_SETTINGS, exportSettingsPayload } from '../lib/settings.mjs';
 
@@ -103,7 +103,7 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
   };
 }
 
-test('local state revises cached pricing at UTC midnight and sends settings changes without reparsing', async t => {
+test('local state sends settings changes with a new revision without reparsing', async t => {
   const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-state-'));
   const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
@@ -117,48 +117,32 @@ test('local state revises cached pricing at UTC midnight and sends settings chan
   mkdirSync(logs, { recursive: true });
   writeFileSync(join(logs, 'transcript.jsonl'), '{}\n');
 
-  const promoTime = Date.parse('2026-11-30T23:59:59Z');
-  t.mock.timers.enable({ apis: ['Date'], now: promoTime });
-  let settings = { enabled: true, pricingMode: 'promo', language: 'en' };
+  let settings = { enabled: true, language: 'en' };
   const request = { model: 'Gemini 4 Argon (High)', inputTokens: 1_000_000 };
   let parses = 0;
-  const { rpc, dataDir } = await startHost(t, {
+  const { rpc } = await startHost(t, {
     evaluateProbe: () => ({ result: { value: { isHub: true } } }),
     options: {
       settings: { get: () => ({ ...settings }) },
       parseSessionData(id) {
         parses++;
-        return { conversationId: id, requests: [request, { ...request, timestampMs: promoTime }] };
+        return { conversationId: id, requests: [request, { ...request, timestampMs: 1 }] };
       }
     }
   });
   const state = knownRev => rpc('state', undefined, { conversationId, knownRev });
   const first = await state();
-  assert.equal(first.costUsd, 4);
+  assert.equal(first.conversationId, conversationId);
   assert.equal(parses, 1);
   assert.equal((await state(first.stateRev)).unchanged, true);
 
   settings = { ...settings, language: 'zh-CN' };
   const updated = await state(first.stateRev);
   assert.equal(updated.settings.language, 'zh-CN');
-  assert.equal(updated.costUsd, 4);
+  assert.equal(updated.conversationId, conversationId);
   assert.notEqual(updated.stateRev, first.stateRev);
   assert.equal(parses, 1);
   assert.equal((await state(updated.stateRev)).unchanged, true);
-
-  t.mock.timers.tick(1000);
-  const nextDay = await state(updated.stateRev);
-  assert.equal(nextDay.costUsd, 6);
-  assert.notEqual(nextDay.stateRev, updated.stateRev);
-  assert.equal(parses, 2);
-
-  writeFileSync(join(dataDir, 'pricing.json'), JSON.stringify({
-    rates: [{ model: 'gemini-4-argon', input: 7, cache: 0, output: 0 }]
-  }));
-  const newPricing = await state(nextDay.stateRev);
-  assert.equal(newPricing.costUsd, 14);
-  assert.notEqual(newPricing.stateRev, nextDay.stateRev);
-  assert.equal((await state(newPricing.stateRev)).unchanged, true);
 });
 
 test('CDP retries the hub probe before installing its binding and preserves local attachment after navigation', async t => {
@@ -315,11 +299,7 @@ test('Saving pasted text rejects a linked destination directory', async t => {
   assert.deepEqual(readdirSync(target), []);
 });
 
-test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdown while hiding single-model breakdown and aux calls', () => {
-  const rates = [
-    { model: 'gemini-4-neon', input: 3, cache: 0.15, output: 15 },
-    { model: 'gemini-4-hydrogen', input: 1.5, cache: 0.075, output: 7.5 }
-  ];
+test('Issue #264: buildSessionPayload computes multi-model breakdown while hiding single-model breakdown and aux calls', () => {
   const multiParsed = {
     turns: [{ stepIndexStart: 0, stepIndexEnd: 10 }],
     requests: [
@@ -329,9 +309,7 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
       { stepIndex: 4, kind: 'compaction', role: 'compaction', model: 'Gemini 4 Hydrogen (High)', inputTokens: 50_000, cacheReadTokens: 100_000, outputTokens: 400, durationMs: 20_000, tps: 20 }
     ]
   };
-  const priced = pricedSession(multiParsed, rates, { pricingMode: 'standard' });
-  // Cache savings spans all priced requests including compaction: Neon 600k * 2.85 + Hydrogen 200k * 1.425 = 1.71 + 0.285 = 1.995
-  assert.ok(Math.abs(priced.cacheSavingsUsd - 1.995) < 1e-9, `expected 1.995, got ${priced.cacheSavingsUsd}`);
+  const priced = buildSessionPayload(multiParsed, {});
 
   // Model breakdown merges Neon (High) + Neon (Medium), excludes compaction aux request, sorts by totalTokens desc
   assert.equal(priced.modelBreakdown.length, 2);
@@ -340,8 +318,6 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
   assert.equal(priced.modelBreakdown[0].requestCount, 2);
   assert.equal(priced.modelBreakdown[0].totalTokens, 616_500);
   assert.equal(priced.modelBreakdown[0].avgTps, 100);
-  const expectedNeonCost = (15_000 * 3 + 600_000 * 0.15 + 1_500 * 15) / 1e6;
-  assert.ok(Math.abs(priced.modelBreakdown[0].costUsd - expectedNeonCost) < 1e-9);
 
   assert.equal(priced.modelBreakdown[1].id, 'gemini-4-hydrogen');
   assert.equal(priced.modelBreakdown[1].shortName, 'Hydrogen');
@@ -358,9 +334,8 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
       { stepIndex: 3, kind: 'compaction', role: 'compaction', model: 'Gemini 4 Hydrogen (High)', inputTokens: 50_000, cacheReadTokens: 0, outputTokens: 300, tps: 20 }
     ]
   };
-  const singlePriced = pricedSession(singleParsed, rates, { pricingMode: 'standard' });
-  assert.deepEqual(singlePriced.modelBreakdown, []);
-  assert.equal(singlePriced.cacheSavingsUsd, 0);
+  const singlePayload = buildSessionPayload(singleParsed, {});
+  assert.deepEqual(singlePayload.modelBreakdown, []);
 });
 
 test('Issue #282: session.exportMarkdown RPC validates conversationId, exports local transcripts without writing to disk and rejects SSH windows', async t => {
@@ -500,7 +475,7 @@ test('dashboard includes safety telemetry only when enabled and versions new log
   assert.equal(stage2.safetyTool, 'example_tool');
   for (const event of safety) {
     assert.equal(event.estimated, true);
-    for (const field of ['outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'cost', 'costUsd']) assert.equal(event[field], 0);
+    for (const field of ['outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) assert.equal(event[field], 0);
   }
   assert.equal(stage3.inputTokens, 200);
   assert.equal(stage3.parentFailed, true);
