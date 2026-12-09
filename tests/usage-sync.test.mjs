@@ -10,7 +10,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { annotateCacheAnomalies, distributionDevices, summarizeDevices } from '../lib/dashboard.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
-import { discoverKnownSshHosts } from '../lib/ssh-remote.mjs';
 import {
   buildPeerSnapshot,
   createUsageSyncCoordinator,
@@ -28,7 +27,6 @@ import {
   SYNC_SCHEMA_VERSION,
   writePeerSnapshot
 } from '../lib/usage-sync.mjs';
-import { runSyncCli } from '../scripts/sync.mjs';
 
 function seedConversationDb(baseDir, convId, { requestId, model, inTok, cacheTok, outTok, sec, error = '', retryError = '' }) {
   const varint = value => {
@@ -213,6 +211,7 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
       settingsGetter: () => settings.get(),
       quotaTracker: quota,
       remoteBridge,
+      sshAccountStore: { observe() {}, activeEmail: () => 'user@example.com', resolveRequestEmail: () => 'user@example.com' },
       env: {}
     });
 
@@ -421,126 +420,6 @@ test('annotateCacheAnomalies isolates requests and compaction resets by deviceId
   const postCompactAnomalies = annotateCacheAnomalies(compactedCrossDevice);
   assert.equal(postCompactAnomalies.has('m1-after-compact'), false, 'pc-perso compaction must reset pc-perso baseline');
   assert.equal(postCompactAnomalies.get('m2-cleared')?.kind, 'cleared', 'pc-perso compaction must not clear pc-boulot baseline');
-});
-
-test('scripts/sync.mjs CLI supports init, set-dir, add-ssh, remove-ssh, sync, status --json, and respects multiAccount setting', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-sync-cli-'));
-  try {
-    const fakeHome = join(root, 'home');
-    const syncDir = join(root, 'sync-target');
-    const appDataDir = join(fakeHome, '.gemini', 'antigravity');
-    mkdirSync(appDataDir, { recursive: true });
-    seedConversationDb(appDataDir, 'cli-test-conv', {
-      requestId: 'req-cli-host',
-      model: 'Gemini 4 Carbon (High)',
-      inTok: 800,
-      cacheTok: 1200,
-      outTok: 200,
-      sec: Math.floor(Date.now() / 1000) - 60
-    });
-
-    const initRes = await runSyncCli(['init', '--home', fakeHome, '--name', 'Home-PC', '--privacy', 'on', '--json'], { env: {} });
-    assert.equal(initRes.payload.ok, true);
-    assert.equal(initRes.payload.status.deviceName, 'Home-PC');
-    assert.equal(initRes.payload.status.privacyMode, true);
-
-    const setDirRes = await runSyncCli(['set-dir', syncDir, '--home', fakeHome, '--email', 'user@example.com', '--json'], { env: {} });
-    assert.equal(setDirRes.payload.ok, true);
-    assert.equal(setDirRes.payload.status.enabled, true);
-    assert.equal(setDirRes.payload.localRequestCount, 1);
-
-    const addSshRes = await runSyncCli(['add-ssh', 'nas-tailscale', '--home', fakeHome, '--json'], { env: {} }).catch(err => ({ error: err }));
-    // Remote SSH won't connect in test, or reports ok:false; either way host is saved in settings
-    assert.ok(addSshRes);
-    const statusAfterAdd = await runSyncCli(['status', '--home', fakeHome, '--json'], { env: {} });
-    assert.deepEqual(statusAfterAdd.payload.status.sshHosts, ['nas-tailscale']);
-
-    const remSshRes = await runSyncCli(['remove-ssh', 'nas-tailscale', '--home', fakeHome, '--json'], { env: {} });
-    assert.deepEqual(remSshRes.payload.status.sshHosts, []);
-
-    const syncRes = await runSyncCli(['sync', '--home', fakeHome, '--email', 'user@example.com', '--json'], { env: {} });
-    assert.equal(syncRes.payload.ok, true);
-    assert.equal(JSON.stringify(syncRes.payload).includes('\u00b7'), false);
-    const exportRes = await runSyncCli(['export', '--home', fakeHome, '--email', 'user@example.com', '--json'], { env: {} });
-    assert.equal(exportRes.payload.ok, true);
-    assert.equal(exportRes.payload.localRequestCount, 1);
-
-    // Multi-account mode enabled in settings must prevent CLI sync from stamping fallback email on unattributed requests
-    const dataDir = join(appDataDir, 'plugin_data', 'agy-tools');
-    const cliDataDir = join(root, 'custom-cli-profile');
-    seedConversationDb(cliDataDir, 'cli-session', {
-      requestId: 'req-agy-cli', model: 'Gemini 4 Flash', inTok: 100, cacheTok: 0, outTok: 20,
-      sec: Math.floor(Date.now() / 1000) - 30
-    });
-    const options = ['export', '--home', fakeHome, '--json'];
-    const env = { ANTIGRAVITY_CLI_DATA_DIR: cliDataDir };
-    assert.equal((await runSyncCli(options, { env })).payload.localRequestCount, 2);
-    const settings = createSettingsStore(dataDir);
-    settings.set({ includeCliUsage: false, multiAccount: true });
-    const disabledExport = (await runSyncCli(options, { env })).payload;
-    assert.equal(disabledExport.localRequestCount, 1);
-    assert.deepEqual(JSON.parse(readFileSync(disabledExport.exported.path, 'utf8')).requests.map(r => r.source), ['app']);
-    const multiRes = await runSyncCli(['sync', '--home', fakeHome, '--json'], { env: {} });
-    assert.equal(multiRes.payload.ok, true);
-
-    const promptRes = await runSyncCli(['prompt', '--home', fakeHome, '--dir', syncDir, '--ssh', 'nas-tailscale', '--privacy', 'on', '--json'], { env: {} });
-    assert.equal(promptRes.payload.ok, true);
-    assert.match(promptRes.payload.prompt, /SYNC_AGENT\.md/);
-    assert.match(promptRes.payload.prompt, /--ssh "nas-tailscale"/);
-    assert.match(promptRes.payload.prompt, /--privacy on/);
-    assert.equal(promptRes.payload.prompt.includes('\u00b7'), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('CLI saves disabled folder and SSH settings without publishing or starting SSH', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-sync-cli-disabled-'));
-  const appDataDir = join(root, 'app-data');
-  const dataDir = join(root, 'plugin-data');
-  const syncDir = join(root, 'shared');
-  const settings = createSettingsStore(dataDir);
-  const options = ['--home', root, '--data-dir', dataDir, '--app-data-dir', appDataDir, '--json'];
-  const spawn = t.mock.method(childProcess, 'spawn', () => { throw new Error('Unexpected SSH spawn'); });
-  syncBuiltinESMExports();
-  try {
-    ensureDeviceIdentity(dataDir);
-    settings.set({ syncEnabled: true, syncSshHosts: 'existing-host' });
-
-    const { payload: folder } = await runSyncCli(['set-dir', syncDir, '--disable', ...options], { env: {} });
-    assert.deepEqual(Object.keys(folder).sort(), ['command', 'ok', 'status']);
-    assert.equal(folder.ok, true);
-    assert.equal(folder.command, 'set-dir');
-    assert.equal(folder.status.enabled, false);
-    assert.equal(settings.get().syncDir, syncDir);
-    assert.equal(settings.get().syncEnabled, false);
-
-    settings.set({ syncEnabled: true });
-    const { payload: ssh } = await runSyncCli(['add-ssh', 'new-host', '--disable', ...options], { env: {} });
-    assert.deepEqual(Object.keys(ssh).sort(), ['command', 'ok', 'status']);
-    assert.equal(ssh.ok, true);
-    assert.equal(ssh.command, 'add-ssh');
-    assert.equal(ssh.status.enabled, false);
-    assert.deepEqual(ssh.status.sshHosts, ['existing-host', 'new-host']);
-    assert.equal(settings.get().syncSshHosts, 'existing-host, new-host');
-    assert.equal(settings.get().syncEnabled, false);
-
-    for (const command of ['sync', 'export']) {
-      const { payload } = await runSyncCli([command, ...options], { env: {} });
-      assert.equal(payload.command, command);
-      assert.equal(payload.ok, false);
-      assert.equal(payload.skipped, true);
-      assert.equal(payload.status.enabled, false);
-      assert.match(payload.status.lastError, /disabled/i);
-    }
-    assert.equal(spawn.mock.callCount(), 0);
-    assert.equal(statSafeExists(syncDir), false);
-    assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
-  } finally {
-    spawn.mock.restore();
-    syncBuiltinESMExports();
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test('syncNow skips disabled sync before reading telemetry or connecting to SSH', async t => {
@@ -784,35 +663,6 @@ test('forced merged dashboard and syncNow reread recent local conversations with
   assert.equal(result.ok, true);
   const snapshot = JSON.parse(readFileSync(result.exported.path, 'utf8'));
   assert.equal(snapshot.requests[0].inputTokens, 120);
-});
-
-test('discoverKnownSshHosts collects unique valid hosts from ssh_windows.json, app_storage.json, and ~/.ssh/config', () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-ssh-discover-'));
-  try {
-    const userDataDir = join(root, 'Antigravity');
-    const home = join(root, 'home');
-    mkdirSync(userDataDir, { recursive: true });
-    mkdirSync(join(home, '.ssh'), { recursive: true });
-
-    writeFileSync(join(userDataDir, 'ssh_windows.json'), JSON.stringify({
-      windows: [{ host: 'nas-tailscale' }, { host: '-bad-host' }]
-    }));
-    writeFileSync(join(userDataDir, 'app_storage.json'), JSON.stringify({
-      'ssh.recentConnections': JSON.stringify([{ host: 'work-vps' }, { host: 'nas-tailscale' }])
-    }));
-    writeFileSync(join(home, '.ssh', 'config'), [
-      '# Commented host',
-      'Host * !bastion *.internal',
-      'Host nas-tailscale media-nas # trailing comment',
-      '  User macu',
-      'Host db;bad'
-    ].join('\n'));
-
-    const discovered = discoverKnownSshHosts({ userDataDir, home });
-    assert.deepEqual(discovered, ['nas-tailscale', 'work-vps', 'media-nas']);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test('summarizeDevices and distributionDevices aggregate usage by device, exclude compaction/checkpoint from speed, and group overflow under __other__', () => {
@@ -1125,183 +975,6 @@ test('resolveSyncDir, peer sanitization/caps, future timestamp guard, compaction
         now
       })), /symbolic link/i);
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('multi-account SSH sync attributes verified remoteAccount requests while keeping pre-token history unattributed and isolating remote account switches', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-sync-ssh-multi-'));
-  try {
-    const dataDir = join(root, 'plugin-data');
-    const appDataDir = join(root, 'app-data');
-    mkdirSync(dataDir, { recursive: true });
-    mkdirSync(appDataDir, { recursive: true });
-
-    const now = Date.now();
-    const tokenMtimeMs = now - 2 * 86_400_000;
-    const preTokenMs = tokenMtimeMs - 86_400_000;
-    const postTokenMs = now - 60_000;
-
-    const settings = createSettingsStore(dataDir);
-    settings.set({
-      multiAccount: true,
-      syncEnabled: true,
-      syncSshHosts: 'myserver',
-      syncDeviceName: 'Local-Desktop'
-    });
-    const quota = createQuotaTracker(dataDir);
-    quota.recordAccount('acct-a@example.com', now - 10 * 86_400_000, { knownAccountCount: 2 });
-    quota.recordAccount('acct-b@example.com', now - 5 * 86_400_000, { knownAccountCount: 2 });
-
-    let remoteAccount = {
-      email: 'acct-a@example.com',
-      tokenMtimeMs,
-      refreshHash: 'aaaaaaaaaaaa',
-      source: 'standalone-oauth-file'
-    };
-    let remoteTimeline = [{ email: 'acct-a@example.com', sinceMs: tokenMtimeMs, refreshHash: 'aaaaaaaaaaaa' }];
-    let remoteRequests = [
-      {
-        id: 'ssh-pre-token',
-        conversationId: 'conv-old',
-        timestampMs: preTokenMs,
-        model: 'Gemini 4 Hydrogen (Low)',
-        inputTokens: 1000,
-        cacheReadTokens: 0,
-        outputTokens: 50,
-        status: 'success'
-      },
-      {
-        id: 'ssh-post-token',
-        conversationId: 'conv-new',
-        timestampMs: postTokenMs,
-        model: 'Gemini 4 Hydrogen (Low)',
-        inputTokens: 13800,
-        cacheReadTokens: 0,
-        outputTokens: 42,
-        status: 'success'
-      }
-    ];
-
-    const remoteBridge = {
-      async dashboard(host) {
-        assert.equal(host, 'myserver');
-        return {
-          requests: remoteRequests,
-          remoteAccount,
-          remoteAccountTimeline: remoteTimeline
-        };
-      }
-    };
-
-    const coordinator = createUsageSyncCoordinator({
-      dataDir,
-      appDataDirGetter: () => appDataDir,
-      settingsGetter: () => settings.get(),
-      quotaTracker: quota,
-      remoteBridge,
-      env: {},
-      home: root
-    });
-
-    // Even though local is in multi-account mode (activeEmail = acct-b, knownAccountCount = 2),
-    // verified remoteAccount (acct-a) attributes post-token requests accurately and keeps pre-token unattributed.
-    const res1 = await coordinator.syncNow({
-      activeEmail: 'acct-b@example.com',
-      forceSsh: true,
-      forceDashboard: true,
-      multiAccount: true,
-      knownAccountCount: 2
-    });
-    assert.equal(res1.ok, true);
-    assert.equal(res1.sshCollected[0]?.accountEmail, 'acct-a@example.com');
-
-    const merged1 = coordinator.mergedDashboard({
-      maxAgeMs: 5000,
-      activeEmail: 'acct-b@example.com',
-      multiAccount: true,
-      knownAccountCount: 2
-    });
-    assert.equal(merged1.requests.find(r => r.id === 'ssh-pre-token')?.accountEmail, '');
-    assert.equal(merged1.requests.find(r => r.id === 'ssh-post-token')?.accountEmail, 'acct-a@example.com');
-
-    await coordinator.syncNow({ activeEmail: 'acct-b@example.com', forceSsh: true, knownAccountCount: 1 });
-    const singleAccount = coordinator.mergedDashboard({ activeEmail: 'acct-b@example.com', knownAccountCount: 1 });
-    assert.equal(singleAccount.requests.find(r => r.id === 'ssh-pre-token')?.accountEmail, '');
-    assert.equal(singleAccount.requests.find(r => r.id === 'ssh-post-token')?.accountEmail, 'acct-a@example.com');
-    const preToken = singleAccount.requests.find(r => r.id === 'ssh-pre-token');
-    assert.equal(preToken.isSshPeer, true);
-    const groups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.8, resetTimeMs: now + 60_000 }] }];
-    const rates = [{ model: 'gemini-4-hydrogen', input: 1, output: 2, cache: 0 }];
-    // Both a single-account timeline and an isolated multi-account timeline must exclude this row.
-    for (const tracker of [createQuotaTracker(join(root, 'single')), quota]) {
-      const result = tracker.observe(groups, [preToken], rates, now, 'acct-b@example.com');
-      assert.equal(result.estimates[0].observedRequests, 0);
-      const verified = tracker.observe(groups, [{ ...preToken, accountEmail: 'acct-b@example.com' }], rates, now, 'acct-b@example.com');
-      assert.equal(verified.estimates[0].observedRequests, 1);
-    }
-
-    // resolveAccountEmail option isolates remote requests accurately even on a fresh tracker
-    const sshTracker = createQuotaTracker(join(root, 'ssh-quota-isolated'));
-    const resolvedObs = sshTracker.observe(
-      groups,
-      [
-        { id: 'r-match', model: 'Gemini 4 Hydrogen (Low)', timestampMs: now - 5000, inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 },
-        { id: 'r-other', model: 'Gemini 4 Hydrogen (Low)', timestampMs: now - 4000, inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 },
-        { id: 'r-unattr', model: 'Gemini 4 Hydrogen (Low)', timestampMs: now - 3000, inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 }
-      ],
-      rates,
-      now,
-      'acct-a@example.com',
-      {
-        resolveAccountEmail: req => (req.id === 'r-match' ? 'acct-a@example.com' : req.id === 'r-other' ? 'acct-b@example.com' : '')
-      }
-    );
-    assert.equal(resolvedObs.estimates[0].observedRequests, 1);
-
-    // Now the remote host switches to acct-b and sends a new request
-    const switchMs = now - 5_000;
-    remoteAccount = {
-      email: 'acct-b@example.com',
-      tokenMtimeMs: switchMs,
-      refreshHash: 'bbbbbbbbbbbb',
-      source: 'standalone-oauth-file'
-    };
-    remoteTimeline = [
-      { email: 'acct-a@example.com', sinceMs: tokenMtimeMs, refreshHash: 'aaaaaaaaaaaa' },
-      { email: 'acct-b@example.com', sinceMs: switchMs, refreshHash: 'bbbbbbbbbbbb' }
-    ];
-    remoteRequests = [
-      ...remoteRequests,
-      {
-        id: 'ssh-after-switch',
-        conversationId: 'conv-switch',
-        timestampMs: switchMs + 2000,
-        model: 'Gemini 4 Hydrogen (Low)',
-        inputTokens: 2000,
-        cacheReadTokens: 0,
-        outputTokens: 60,
-        status: 'success'
-      }
-    ];
-
-    await coordinator.syncNow({
-      activeEmail: 'acct-b@example.com',
-      forceSsh: true,
-      forceDashboard: true,
-      multiAccount: true,
-      knownAccountCount: 2
-    });
-    const merged2 = coordinator.mergedDashboard({
-      maxAgeMs: 5000,
-      activeEmail: 'acct-b@example.com',
-      multiAccount: true,
-      knownAccountCount: 2
-    });
-    assert.equal(merged2.requests.find(r => r.id === 'ssh-pre-token')?.accountEmail, '');
-    assert.equal(merged2.requests.find(r => r.id === 'ssh-post-token')?.accountEmail, 'acct-a@example.com');
-    assert.equal(merged2.requests.find(r => r.id === 'ssh-after-switch')?.accountEmail, 'acct-b@example.com');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -10,8 +10,6 @@ import {
   resolveAntigravityExecutable,
   resolveMacSourceApp
 } from '../lib/launcher.mjs';
-import { chromiumProxyArgs, maskProxyUrl, proxySpecFromSettings } from '../lib/proxy.mjs';
-import { createSettingsStore } from '../lib/settings.mjs';
 
 const MAC_OPEN_BIN = '/usr/bin/open';
 const SCRUB_ENV_EXACT = new Set([
@@ -28,71 +26,12 @@ const SCRUB_ENV_PREFIXES = [
   'AGY_RELAUNCH_',
   'AGY_ONBOARDING_'
 ];
-const CLEAR_PROXY_ENV_UPPER = new Set([
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'NO_PROXY',
-  'AGY_POWERTOOLS_PROXY_SPEC'
-]);
-const PROXY_URL_ENV_KEYS = new Set([
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'all_proxy'
-]);
-
-export function buildMacProxyEnv(spec) {
-  if (!spec?.enabled || !spec?.url) return {};
-  return {
-    HTTP_PROXY: spec.url,
-    HTTPS_PROXY: spec.url,
-    ALL_PROXY: spec.url,
-    http_proxy: spec.url,
-    https_proxy: spec.url,
-    all_proxy: spec.url,
-    NO_PROXY: spec.bypass,
-    no_proxy: spec.bypass,
-    AGY_POWERTOOLS_PROXY_SPEC: spec.specKey,
-    ...(spec.forceHttp1 ? { GODEBUG: 'http2client=0' } : {})
-  };
-}
-
-export function buildMacTargetEnv(baseEnv = process.env, spec = { enabled: false }) {
+export function buildMacTargetEnv(baseEnv = process.env) {
   const env = { ...(baseEnv || {}) };
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
     if (SCRUB_ENV_EXACT.has(upper) || SCRUB_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))) {
       delete env[key];
-    }
-  }
-
-  if (spec?.enabled && spec?.url) {
-    const proxyEnv = buildMacProxyEnv(spec);
-    for (const [key, value] of Object.entries(proxyEnv)) {
-      env[key] = value;
-    }
-    if (!spec.forceHttp1) {
-      for (const key of Object.keys(env)) {
-        if (key.toUpperCase() === 'GODEBUG' && env[key] === 'http2client=0') {
-          delete env[key];
-        }
-      }
-    }
-    return env;
-  }
-
-  const hasPluginProxySpec = Object.keys(env).some(
-    key => key.toUpperCase() === 'AGY_POWERTOOLS_PROXY_SPEC' && Boolean(env[key])
-  );
-  if (hasPluginProxySpec) {
-    for (const key of Object.keys(env)) {
-      const upper = key.toUpperCase();
-      if (CLEAR_PROXY_ENV_UPPER.has(upper) || (upper === 'GODEBUG' && env[key] === 'http2client=0')) {
-        delete env[key];
-      }
     }
   }
   return env;
@@ -105,7 +44,6 @@ export function buildMacDirectLaunchPlan({
   execPath = process.execPath,
   sandbox = false,
   dataDir,
-  settings,
   sourceApp,
   resolveApp,
   extraArgs = [],
@@ -134,90 +72,29 @@ export function buildMacDirectLaunchPlan({
   }
 
   const resolvedDataDir = dataDir || join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
-  const liveSettings = settings && typeof settings === 'object'
-    ? settings
-    : createSettingsStore(resolvedDataDir).get();
-  const spec = proxySpecFromSettings(liveSettings);
-  const proxyEnv = buildMacProxyEnv(spec);
-  const targetEnv = buildMacTargetEnv(env, spec);
+  const targetEnv = buildMacTargetEnv(env);
   const forwardedArgs = (Array.isArray(extraArgs) ? extraArgs : [])
     .filter(arg => typeof arg === 'string' && arg.length > 0 && !/^-psn_/i.test(arg));
-  const appArgs = [DEBUG_FLAG, ...chromiumProxyArgs(spec), ...forwardedArgs];
-  const envFlags = Object.entries(proxyEnv).flatMap(([key, value]) => ['--env', `${key}=${value}`]);
-  const openTargetArgs = [...(newInstance ? ['-n'] : []), '-a', app, '--args', ...appArgs];
-  const primaryArgs = envFlags.length ? [...envFlags, ...openTargetArgs] : [...openTargetArgs];
-  const fallbackArgs = [...openTargetArgs];
+  const appArgs = [DEBUG_FLAG, ...forwardedArgs];
+  const primaryArgs = [...(newInstance ? ['-n'] : []), '-a', app, '--args', ...appArgs];
 
   return {
     command: MAC_OPEN_BIN,
     app,
     dataDir: resolvedDataDir,
-    proxy: {
-      enabled: spec.enabled,
-      url: spec.url,
-      displayUrl: spec.displayUrl,
-      bypass: spec.bypass,
-      forceHttp1: spec.forceHttp1,
-      specKey: spec.specKey
-    },
-    proxyEnv,
     env: targetEnv,
     appArgs,
-    primaryArgs,
-    fallbackArgs,
-    usesEnvFlags: envFlags.length > 0
+    primaryArgs
   };
 }
 
 export function sanitizeLaunchPlanForOutput(plan) {
-  const safeProxyEnv = {};
-  const rawUrl = plan?.proxy?.url || '';
-  const displayUrl = plan?.proxy?.displayUrl || (rawUrl ? maskProxyUrl(rawUrl) : '');
-  for (const [key, value] of Object.entries(plan?.proxyEnv || {})) {
-    if (PROXY_URL_ENV_KEYS.has(key)) {
-      safeProxyEnv[key] = maskProxyUrl(value);
-    } else if (key === 'AGY_POWERTOOLS_PROXY_SPEC') {
-      safeProxyEnv[key] = rawUrl && displayUrl && rawUrl !== displayUrl
-        ? String(value).replaceAll(rawUrl, displayUrl)
-        : value;
-    } else {
-      safeProxyEnv[key] = value;
-    }
-  }
-  const safePrimaryArgs = [];
-  const rawPrimaryArgs = Array.isArray(plan?.primaryArgs) ? plan.primaryArgs : [];
-  for (let i = 0; i < rawPrimaryArgs.length; i++) {
-    const arg = rawPrimaryArgs[i];
-    if (arg === '--env' && i + 1 < rawPrimaryArgs.length) {
-      safePrimaryArgs.push('--env');
-      const pair = String(rawPrimaryArgs[++i]);
-      const eq = pair.indexOf('=');
-      if (eq > 0) {
-        const key = pair.slice(0, eq);
-        const val = Object.hasOwn(safeProxyEnv, key) ? safeProxyEnv[key] : pair.slice(eq + 1);
-        safePrimaryArgs.push(`${key}=${val}`);
-      } else {
-        safePrimaryArgs.push(pair);
-      }
-    } else {
-      safePrimaryArgs.push(arg);
-    }
-  }
   return {
     command: plan.command,
     app: plan.app,
     dataDir: plan.dataDir,
-    proxy: {
-      enabled: Boolean(plan?.proxy?.enabled),
-      displayUrl,
-      bypass: plan?.proxy?.bypass || '',
-      forceHttp1: Boolean(plan?.proxy?.forceHttp1)
-    },
-    proxyEnv: safeProxyEnv,
     appArgs: [...(plan?.appArgs || [])],
-    primaryArgs: safePrimaryArgs,
-    fallbackArgs: [...(plan?.fallbackArgs || [])],
-    usesEnvFlags: Boolean(plan?.usesEnvFlags)
+    primaryArgs: [...(plan?.primaryArgs || [])]
   };
 }
 
@@ -228,7 +105,6 @@ export function launchMacDirect({
   execPath = process.execPath,
   sandbox = false,
   dataDir,
-  settings,
   sourceApp,
   resolveApp,
   extraArgs = [],
@@ -243,7 +119,6 @@ export function launchMacDirect({
     execPath,
     sandbox,
     dataDir,
-    settings,
     sourceApp,
     resolveApp,
     extraArgs,
@@ -255,7 +130,6 @@ export function launchMacDirect({
       ok: true,
       dryRun: true,
       launched: false,
-      usedFallback: false,
       command: plan.command,
       args: plan.primaryArgs,
       plan
@@ -269,30 +143,10 @@ export function launchMacDirect({
       ok: true,
       dryRun: false,
       launched: true,
-      usedFallback: false,
       command: plan.command,
       args: plan.primaryArgs,
       plan
     };
-  }
-
-  if (plan.usesEnvFlags) {
-    const fallback = run(plan.command, plan.fallbackArgs, spawnOpts);
-    if (!fallback?.error && fallback?.status === 0) {
-      return {
-        ok: true,
-        dryRun: false,
-        launched: true,
-        usedFallback: true,
-        command: plan.command,
-        args: plan.fallbackArgs,
-        plan
-      };
-    }
-    const detail = String(
-      fallback?.stderr || fallback?.error?.message || primary?.stderr || primary?.error?.message || ''
-    ).trim();
-    throw new Error(detail ? `macOS could not open Antigravity.app: ${detail}` : 'macOS could not open Antigravity.app.');
   }
 
   const detail = String(primary?.stderr || primary?.error?.message || '').trim();
@@ -362,7 +216,7 @@ function isSameModulePath(a, b) {
   let rb = resolve(b);
   try { ra = realpathSync(ra); } catch {}
   try { rb = realpathSync(rb); } catch {}
-  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+  return ra === rb;
 }
 
 if (isSameModulePath(process.argv[1], fileURLToPath(import.meta.url))) {
@@ -385,13 +239,11 @@ if (isSameModulePath(process.argv[1], fileURLToPath(import.meta.url))) {
           ok: outcome.ok,
           dryRun: outcome.dryRun,
           launched: outcome.launched,
-          usedFallback: outcome.usedFallback,
           plan: safePlan
         }, null, 2));
       } else if (cli.dryRun) {
         console.log(`Command: ${safePlan.command} ${safePlan.primaryArgs.join(' ')}`);
         console.log(`App: ${safePlan.app}`);
-        console.log(`Proxy: ${safePlan.proxy.enabled ? safePlan.proxy.displayUrl : 'disabled'}`);
       }
     }
   } catch (error) {

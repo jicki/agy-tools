@@ -135,7 +135,7 @@ test('native host uses the saved channel for startup, manual checks, localizatio
   const file = join(dataDir, 'update-check.json'), portFile = join(home, 'port');
   writeFileSync(portFile, '12367\n');
   const stored = createSettingsStore(dataDir);
-  stored.set({ language: 'en', proxyEnabled: true, proxyUrl: 'http://127.0.0.1:1', proxyBypass: '*' });
+  stored.set({ language: 'en' });
   // Model the settings contract independently of the settings schema rollout.
   let channel = 'beta';
   const settings = {

@@ -23,7 +23,6 @@ test('sidebar title prefixes use the creation date and known project without upd
   vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
   const adapter = context.__agyNativeAdapter;
   assert.equal(typeof adapter.sidebarTitlePrefixes, 'function');
-  assert.equal(typeof adapter.switchAccountLoginToAuthCode, 'function');
   assert.equal(typeof adapter.workspaceUri, 'function');
   assert.equal(typeof adapter.workspaceUris, 'function');
   assert.equal(typeof adapter.readComposerDraft, 'function');
@@ -47,69 +46,6 @@ test('execution snapshot reads native lifecycle only for the requested conversat
   assert.deepEqual(JSON.parse(JSON.stringify(context.__agyNativeAdapter.executionState('current'))),{conversationId:'current',status:2,turnStartStepIndex:7,terminationReason:0});
   assert.equal(context.__agyNativeAdapter.executionState('other'),null);
   snapshot={...snapshot,turns:[]};assert.equal(context.__agyNativeAdapter.executionState('current'),null);
-});
-
-test('SSH reconnect continues after explicit failures and requests manual reconnect when exhausted', async () => {
-  const calls = [];
-  const sshRemote = {
-    reconnect() { calls.push('reconnect'); return false; },
-    restart() { calls.push('restart'); return { ok: false }; },
-    connect() { calls.push('connect'); return { ok: false }; }
-  };
-  const context = vm.createContext({ sshRemote, document: { querySelector: () => null } });
-  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
-  const adapter = context.__agyNativeAdapter;
-  assert.equal((await adapter.reconnectSshWindow('dev')).manualReconnectRequired, true);
-  assert.deepEqual(calls, ['reconnect', 'restart', 'connect']);
-  sshRemote.restart = () => ({ ok: true });
-  assert.equal((await adapter.reconnectSshWindow('dev')).method, 'sshRemote.restart');
-});
-
-test('SSH reconnect fallback chain covers reload, getState host connect, allowHostConnect false, and location.reload', async () => {
-  const calls = [];
-  let reloaded = 0;
-  let headOk = true;
-  const sshRemote = {
-    reconnect() { calls.push('reconnect'); throw new Error('boom'); },
-    restart() { calls.push('restart'); return false; },
-    reload() { calls.push('reload'); return { ok: true }; },
-    async getState() { calls.push('getState'); return { currentHost: '  state-host  ' }; },
-    connect(host) { calls.push(`connect:${host}`); return { ok: true }; }
-  };
-  const context = vm.createContext({
-    sshRemote,
-    setTimeout: fn => fn(),
-    fetch: async (url, init) => {
-      calls.push(`fetch:${init?.method}:${url}:${init?.cache}`);
-      return { ok: headOk };
-    },
-    location: { reload() { reloaded += 1; } },
-    document: { querySelector: () => null }
-  });
-  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
-  const adapter = context.__agyNativeAdapter;
-
-  // 1. Falls through thrown reconnect & false restart to sshRemote.reload
-  assert.deepEqual(JSON.parse(JSON.stringify(await adapter.reconnectSshWindow('dev'))), { reconnected: true, method: 'sshRemote.reload' });
-  assert.deepEqual(calls, ['reconnect', 'restart', 'reload']);
-
-  // 2. Falls through reload failure to sshRemote.connect using getState().currentHost when hostHint is blank
-  calls.length = 0;
-  sshRemote.reload = () => { calls.push('reload'); return { ok: false }; };
-  assert.deepEqual(JSON.parse(JSON.stringify(await adapter.reconnectSshWindow(''))), { reconnected: true, method: 'sshRemote.connect' });
-  assert.deepEqual(calls, ['reconnect', 'restart', 'reload', 'getState', 'connect:state-host']);
-
-  // 3. allowHostConnect: false skips sshRemote.connect and falls back to HEAD /main.js + location.reload()
-  calls.length = 0;
-  assert.deepEqual(JSON.parse(JSON.stringify(await adapter.reconnectSshWindow('dev', { allowHostConnect: false }))), { reconnected: true, method: 'location.reload' });
-  assert.equal(reloaded, 1);
-  assert.deepEqual(calls, ['reconnect', 'restart', 'reload', 'fetch:HEAD:/main.js:no-store']);
-
-  // 4. Failed HEAD /main.js does not reload and returns manualReconnectRequired: true
-  calls.length = 0;
-  headOk = false;
-  assert.deepEqual(JSON.parse(JSON.stringify(await adapter.reconnectSshWindow('dev', { allowHostConnect: false }))), { reconnected: false, manualReconnectRequired: true });
-  assert.equal(reloaded, 1);
 });
 
 test('executionState surfaces SYSTEM_MESSAGE wakeup origin, notFullyIdle, and active subagents',()=>{
@@ -1300,7 +1236,7 @@ test('createProjectsFromDroppedEntries creates git and plain folder projects, de
   assert.equal(createdCalls.length, 0);
 });
 
-test('inline edit capture-phase Enter and Send click revert and resend directly even when sendUserCascadeMessage was never hooked, and authService exposes loginSession helpers (Issues #58 & #56)', async () => {
+test('inline edit capture-phase Enter and Send click revert and resend directly even when sendUserCascadeMessage was never hooked (Issue #58)', async () => {
   const events = [];
   const hostListeners = new Map();
   let editorText = 'edited initial prompt';
@@ -1397,17 +1333,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   });
   vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
   const adapter = context.__agyNativeAdapter;
-
-  // Verify Issue #56 authService login session helpers
-  assert.deepEqual({ ...adapter.loginSession() }, loginSnap);
-  const seenSnaps = [];
-  const disposeSub = adapter.onLoginSessionChange(s => seenSnaps.push(s));
-  loginSubs[0]({ active: true, authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=2', mode: 'redirect' });
-  assert.equal(seenSnaps.length, 1);
-  assert.equal(seenSnaps[0].authUrl, 'https://accounts.google.com/o/oauth2/v2/auth?state=2');
-  disposeSub();
-  adapter.cancelAccountLogin();
-  assert.equal(cancelledLogin, 1);
 
   // Verify Issue #58: capture-phase Enter submits via revertToIndex + chatCtx.sendMessage and restores composer home
   await adapter.beginEdit(element);

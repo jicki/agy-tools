@@ -329,52 +329,6 @@ test('side-question and split-pane composers fetch and render independent contex
   p.context.__agyPowertools.dispose();
 });
 
-test('accountSwitcher respects multiAccount master switch, toggles native settings hide attr, and cleans up on dispose', () => {
-  const pOff = page(true);
-  const offMounts = [];
-  const offSettingsBtn = { isConnected: true, parentElement: { insertBefore(node) { node.isConnected = true; offMounts.push(node); } } };
-  pOff.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-  pOff.context.__agyNativeAdapter.installPage = () => true;
-  pOff.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} });
-  pOff.document.querySelector = sel => sel === '[data-testid="settings-button"]' ? offSettingsBtn : null;
-  pOff.context.__agyInitialSettings = { enabled: true, multiAccount: false, accountSwitcher: true };
-  vm.runInContext(source, pOff.context);
-  assert.equal(offMounts.length, 0);
-  assert.equal(pOff.document.documentElement.hasAttribute('data-agy-account-switcher'), false);
-  pOff.context.__agyPowertools.dispose();
-
-  const p = page(true);
-  const mountedNodes = [];
-  const settingsBtn = {
-    isConnected: true,
-    parentElement: {
-      children: [],
-      insertBefore(node, before) {
-        node.isConnected = true;
-        mountedNodes.push({ node, before });
-      }
-    }
-  };
-  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = () => ({
-    Page: () => null,
-    Sidebar: () => null,
-    AccountSwitcher: () => null,
-    dispose() {}
-  });
-  p.document.querySelector = sel => sel === '[data-testid="settings-button"]' ? settingsBtn : null;
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, accountSwitcher: true };
-  vm.runInContext(source, p.context);
-  assert.equal(mountedNodes.length, 1);
-  assert.equal(mountedNodes[0].node.dataset.agyPowertoolsRoot, 'account-switcher');
-  assert.equal(mountedNodes[0].before, settingsBtn);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-account-switcher'), true);
-  p.context.__agyPowertools.dispose();
-  assert.equal(mountedNodes[0].node.isConnected, false);
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-account-switcher'), false);
-});
-
 test('renderRoot does not repeatedly call insertBefore when before equals existing mount', () => {
   const p = page(true);
   let insertCount = 0;
@@ -581,91 +535,6 @@ test('Powertools sidebar entry and running group mount into sidebar-navigation-i
   assert.equal(children.find(c => c.dataset?.agyPowertoolsRoot === 'sidebar-running-group')?.isConnected, false);
 });
 
-test('cold-start proxy prompt banner appears on mismatch, handles unreachable port, dismisses, and cleans up on dispose', async () => {
-  const p = page(true);
-  const bodyChildren = [];
-  const makeEl = () => {
-    const listeners = new Map();
-    const el = {
-      dataset: {},
-      children: [],
-      isConnected: false,
-      textContent: '',
-      append(...items) {
-        for (const item of items) {
-          item.isConnected = true;
-          this.children.push(item);
-        }
-      },
-      setAttribute() {},
-      addEventListener(type, fn) { listeners.set(type, fn); },
-      click() { listeners.get('click')?.(); },
-      remove() {
-        this.isConnected = false;
-        const idx = bodyChildren.indexOf(this);
-        if (idx >= 0) bodyChildren.splice(idx, 1);
-      }
-    };
-    return el;
-  };
-  p.document.createElement = () => makeEl();
-  p.document.body = {
-    append(el) { el.isConnected = true; bodyChildren.push(el); }
-  };
-
-  const sent = [];
-  p.context.__agyPowertoolsHost = payload => {
-    const req = JSON.parse(payload);
-    sent.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897', language: 'zh-CN' });
-      } else if (req.method === 'proxy.status') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          configured: true,
-          configuredUrl: 'http://127.0.0.1:7897',
-          configuredDisplayUrl: 'http://127.0.0.1:7897',
-          configuredForceHttp1: false,
-          active: false,
-          mismatch: true,
-          reason: 'not-applied',
-          canRelaunch: true
-        });
-      } else if (req.method === 'proxy.relaunch') {
-        p.context.__agyPowertoolsReceive(req.id, req.force
-          ? { ok: true, relaunching: true, proxyActive: true }
-          : { ok: false, portUnreachable: true, message: '代理端口 127.0.0.1:7897 无法连接' });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897', language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setTimeout(resolve, 20));
-
-  const findBanner = () => bodyChildren.find(el => el.dataset.testid === 'agy-proxy-prompt-banner');
-  const findBtn = (banner, testId) => banner?.children?.flatMap(c => c.children || []).find(b => b.dataset?.testid === testId);
-
-  let banner = findBanner();
-  assert.ok(banner);
-  assert.ok(banner.children[0].textContent.includes('http://127.0.0.1:7897'));
-  assert.equal(banner.children[0].textContent.includes('\u00b7'), false);
-
-  // Clicking relaunch when port is closed warns instead of restarting immediately
-  findBtn(banner, 'agy-proxy-banner-relaunch').click();
-  await new Promise(resolve => setTimeout(resolve, 20));
-  banner = findBanner();
-  assert.ok(banner);
-  assert.ok(banner.children[0].textContent.includes('无法连接'));
-  assert.ok(findBtn(banner, 'agy-proxy-banner-force'));
-
-  // Dismiss removes banner cleanly
-  findBtn(banner, 'agy-proxy-banner-dismiss').click();
-  assert.equal(findBanner(), undefined);
-
-  p.context.__agyPowertools.dispose();
-  assert.equal(bodyChildren.some(el => el.dataset.testid === 'agy-proxy-prompt-banner'), false);
-});
-
 test('native-bindings resolves 2.34.0 notification hook without type:"add" and stays optional when absent', () => {
   const bindingsSource = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
   const makeEnv = (toastHook, jcImpl = null) => {
@@ -826,295 +695,6 @@ test('overview mounts both progress and overviewQuota in stable order without in
   p.context.__agyPowertools.dispose();
 });
 
-test('startAddAccount awaits active sync and calls accounts.completeAdd, and refreshAccount skips quota.observe on credentialMismatch', async () => {
-  const p = page(true);
-  let capturedEnv = null;
-  let currentEmail = 'alpha@example.com';
-  const calls = [];
-  let mismatchNextSync = false;
-  let pendingIgnoredNextSync = false;
-  let quotaRemaining = 0.9;
-
-  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => ({
-    email: currentEmail,
-    name: currentEmail.split('@')[0],
-    plan: 'Google AI Ultra',
-    planId: 'g1-ultra-tier'
-  });
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [{
-          displayName: 'Gemini Models',
-          buckets: [{ bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: quotaRemaining }, resetTime: null }]
-        }]
-      }
-    })
-  });
-  p.context.__agyNativeAdapter.startAccountLogin = async () => {
-    currentEmail = 'beta@example.com';
-    return { ok: true, email: currentEmail };
-  };
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, autoSwitchAccount: true, language: 'zh-CN' });
-      } else if (req.method === 'accounts.autoSwitchCandidate') {
-        p.context.__agyPowertoolsReceive(req.id, { candidate: { id: 'acct-a', email: 'alpha@example.com', name: 'Alpha' }, cooldownRemainingMs: 0 });
-      } else if (req.method === 'accounts.prepareAdd') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, backedUpId: 'acct-a', prevCredHash: 'HASH_A', prevRefreshHash: 'RF_HASH_A', activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'alpha@example.com', hasCredential: true }] });
-      } else if (req.method === 'accounts.syncActive') {
-        if (mismatchNextSync) {
-          p.context.__agyPowertoolsReceive(req.id, {
-            activeId: 'acct-b',
-            accounts: [{ id: 'acct-b', email: 'beta@example.com', hasCredential: true }],
-            credentialMismatch: { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' }
-          });
-        } else if (pendingIgnoredNextSync) {
-          p.context.__agyPowertoolsReceive(req.id, {
-            activeId: 'acct-b',
-            accounts: [
-              { id: 'acct-a', email: 'alpha@example.com', hasCredential: true },
-              { id: 'acct-b', email: 'beta@example.com', hasCredential: true }
-            ],
-            pendingSwitchIgnored: true
-          });
-        } else {
-          p.context.__agyPowertoolsReceive(req.id, {
-            activeId: 'acct-b',
-            accounts: [
-              { id: 'acct-a', email: 'alpha@example.com', hasCredential: true },
-              { id: 'acct-b', email: 'beta@example.com', hasCredential: true }
-            ]
-          });
-        }
-      } else if (req.method === 'accounts.completeAdd') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          ok: true,
-          relaunching: false,
-          manualRestartRequired: true,
-          account: { id: 'acct-b', email: 'beta@example.com', name: 'beta' },
-          activeId: 'acct-b',
-          accounts: [
-            { id: 'acct-a', email: 'alpha@example.com', hasCredential: true },
-            { id: 'acct-b', email: 'beta@example.com', hasCredential: true }
-          ]
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, autoSwitchAccount: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(capturedEnv);
-
-  // Even when the newly signed-in account has a depleted bucket and autoSwitchAccount is enabled,
-  // startAddAccount suppresses auto-switch so it never races with completeAdd / relaunch.
-  quotaRemaining = 0;
-  const addRes = await capturedEnv.startAddAccount('Backup');
-  assert.equal(addRes.ok, true);
-  assert.equal(addRes.manualRestartRequired, true);
-  assert.equal(calls.some(c => c.method === 'accounts.autoSwitchCandidate'), false);
-  assert.equal(p.context.document.querySelector('[data-testid="agy-autoswitch-banner"]'), null);
-  quotaRemaining = 0.9;
-  const methods = calls.map(c => c.method);
-  const prepIdx = methods.indexOf('accounts.prepareAdd');
-  const syncIdx = methods.lastIndexOf('accounts.syncActive');
-  const completeIdx = methods.indexOf('accounts.completeAdd');
-  assert.ok(prepIdx >= 0 && syncIdx > prepIdx && completeIdx > syncIdx, `Expected prepareAdd -> syncActive -> completeAdd, got ${methods.join(',')}`);
-  const completeCall = calls[completeIdx];
-  assert.equal(completeCall.email, 'beta@example.com');
-  assert.equal(completeCall.prevEmail, 'alpha@example.com');
-  assert.equal(completeCall.prevCredHash, 'HASH_A');
-  assert.equal(completeCall.prevRefreshHash, 'RF_HASH_A');
-  assert.equal(completeCall.relaunch, true);
-
-  // P2 #9: when syncActive returns pendingSwitchIgnored, refreshAccount MUST NOT trigger maybeAutoSwitch even when quota is depleted
-  quotaRemaining = 0;
-  pendingIgnoredNextSync = true;
-  await capturedEnv.refreshAccountQuotas('acct-b');
-  assert.equal(calls.some(c => c.method === 'accounts.autoSwitchCandidate'), false);
-  pendingIgnoredNextSync = false;
-  quotaRemaining = 0.9;
-
-  // When syncActive reports credentialMismatch, refreshAccount MUST NOT call quota.observe
-  const beforeObserve = calls.filter(c => c.method === 'quota.observe').length;
-  mismatchNextSync = true;
-  await capturedEnv.refreshAccountQuotas('acct-b');
-  const afterObserve = calls.filter(c => c.method === 'quota.observe').length;
-  assert.equal(afterObserve, beforeObserve);
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('refreshAccount handles out-of-order concurrency, failure retry without 60s lockout, missing buckets, vaultReason preservation, and loadDashboard(true) override', async () => {
-  const p = page(true);
-  let capturedEnv = null;
-  const calls = [];
-  const quotaCalls = [];
-  let pendingFirstQuota = null;
-  let quotaMode = 'stall-first';
-  let failSyncActive = false;
-  let pendingDashboard = null;
-  let stallFirstDashboard = true;
-
-  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => ({
-    email: 'alice@example.com',
-    name: 'Alice',
-    plan: 'Google AI Ultra',
-    planId: 'g1-ultra-tier'
-  });
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: opts => {
-      quotaCalls.push(opts || {});
-      if (quotaMode === 'stall-first') {
-        quotaMode = 'fresh-second';
-        return new Promise(resolve => { pendingFirstQuota = resolve; });
-      }
-      if (quotaMode === 'fresh-second') {
-        quotaMode = 'normal';
-        return Promise.resolve({
-          response: {
-            groups: [
-              { displayName: 'Missing Buckets Group' },
-              {
-                displayName: 'Gemini Models',
-                buckets: [
-                  { bucketId: 'g-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.42 }, resetTime: { seconds: 1800000000n } },
-                  { bucketId: 'g-untouched', window: 'weekly', remaining: { case: 'remainingFraction', value: 1 }, resetTime: { seconds: 1800600000n }, description: '' },
-                  { bucketId: 'g-off', window: '5h', remaining: { case: 'remainingFraction', value: 0 }, disabled: true }
-                ]
-              }
-            ]
-          }
-        });
-      }
-      if (quotaMode === 'fail-once') {
-        quotaMode = 'normal';
-        return Promise.reject(new Error('network blip'));
-      }
-      return Promise.resolve({
-        response: {
-          groups: [{
-            displayName: 'Gemini Models',
-            buckets: [{ bucketId: 'g-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.66 }, resetTime: null }]
-          }]
-        }
-      });
-    }
-  });
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
-  };
-  const baseAccounts = {
-    activeId: 'acct-1',
-    vaultSupported: false,
-    vaultReason: 'Keyring unavailable in sandbox',
-    lastAutoSwitchAtMs: 0,
-    accounts: [
-      { id: 'acct-1', email: 'alice@example.com', name: 'Alice', hasCredential: true },
-      { id: 'acct-2', email: 'bob@example.com', name: 'Bob', hasCredential: true }
-    ]
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    if (req.method === 'dashboard' && stallFirstDashboard && !req.force) {
-      stallFirstDashboard = false;
-      pendingDashboard = () => p.context.__agyPowertoolsReceive(req.id, { requests: [{ id: 'stale-dash' }] });
-      return;
-    }
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' });
-      } else if (req.method === 'accounts.list' || req.method === 'accounts.rename' || req.method === 'accounts.refreshLocalQuotas') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, ...baseAccounts });
-      } else if (req.method === 'accounts.syncActive') {
-        if (failSyncActive) {
-          p.context.__agyPowertoolsReceive(req.id, { error: 'syncActive timeout' });
-        } else {
-          p.context.__agyPowertoolsReceive(req.id, { ...baseAccounts });
-        }
-      } else if (req.method === 'dashboard') {
-        p.context.__agyPowertoolsReceive(req.id, { requests: [{ id: req.force ? 'fresh-dash' : 'normal-dash' }] });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, estimates: [] });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(capturedEnv);
-  assert.ok(pendingFirstQuota, 'Initial passive refreshAccount should be in-flight');
-
-  // 1. Trigger forced refreshAccountQuotas('acct-1') while passive refresh is still pending
-  const refreshPromise = capturedEnv.refreshAccountQuotas('acct-1');
-  await refreshPromise;
-  // Fresh forced value (0.42) applied; groups sanitized (missing buckets survived, disabled filtered, untouched 100% description:'' stripped)
-  assert.equal(p.context.__agyPowertools.account.groups[1].buckets[0].remaining.value, 0.42);
-  const lastSync = calls.filter(c => c.method === 'accounts.syncActive').at(-1);
-  assert.equal(lastSync.snapshot.groups.length, 2);
-  assert.deepEqual(lastSync.snapshot.groups[0].buckets, []);
-  assert.equal(lastSync.snapshot.groups[1].buckets.length, 2);
-  assert.equal(lastSync.snapshot.groups[1].buckets[1].resetTimeMs, null);
-  // Active-target refresh MUST pass accountId: '' to accounts.refreshLocalQuotas so inactive windows update too
-  const lastLocal = calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1);
-  assert.equal(lastLocal.accountId, '');
-
-  // Now resolve the stale first passive request with 0.99 -> MUST NOT overwrite 0.42!
-  pendingFirstQuota({
-    response: {
-      groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.99 }, resetTime: null }] }]
-    }
-  });
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(p.context.__agyPowertools.account.groups[1].buckets[0].remaining.value, 0.42);
-
-  // 2. 'live-current' also resolves as active refresh and passes accountId: '' to refreshLocalQuotas
-  await capturedEnv.refreshAccountQuotas('live-current');
-  assert.equal(calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1).accountId, '');
-
-  // 3. vaultReason is preserved across renameAccount and refreshAccountQuotas
-  await capturedEnv.renameAccount('acct-1', 'Work');
-  assert.equal(p.context.__agyPowertools.accounts.vaultReason, 'Keyring unavailable in sandbox');
-
-  // 4. Failed retrieveUserQuotaSummary propagates error without locking out immediate retry, and syncActive error rejects refreshAccountQuotas
-  quotaMode = 'fail-once';
-  await assert.rejects(() => capturedEnv.refreshAccountQuotas('acct-1'), /network blip/);
-  await capturedEnv.refreshAccountQuotas('acct-1');
-  assert.equal(p.context.__agyPowertools.account.groups[0].buckets[0].remaining.value, 0.66);
-
-  failSyncActive = true;
-  await assert.rejects(() => capturedEnv.refreshAccountQuotas('acct-1'), /syncActive timeout/);
-  failSyncActive = false;
-
-  // 5. loadDashboard(true) while loadDashboard(false) is in-flight MUST NOT be swallowed, and stale dashboard(false) MUST NOT overwrite dashboard(true)
-  const passiveDash = capturedEnv.loadDashboard(false);
-  const forcedDash = capturedEnv.loadDashboard(true);
-  await forcedDash;
-  assert.equal(p.context.__agyPowertools.dashboard.requests[0].id, 'fresh-dash');
-  pendingDashboard();
-  await passiveDash;
-  assert.equal(p.context.__agyPowertools.dashboard.requests[0].id, 'fresh-dash');
-  assert.ok(quotaCalls.some(c => c.forceRefresh === true));
-
-  p.context.__agyPowertools.dispose();
-});
-
 async function quotaRefreshHarness(t, settings = {}) {
   const p = page(true);
   p.context.location.pathname = '/c/conv-turn';
@@ -1225,58 +805,13 @@ test('dashboard loads read the cache and manual quota refreshes share a 30-secon
   assert.deepEqual(quota.quotaCalls, [{}, {}]);
   await quota.env.loadDashboard(true);
   await quota.flush();
-  await quota.env.refreshAccountQuotas();
   quota.advance(29_999);
   await quota.env.loadDashboard(true);
   await quota.flush();
   quota.advance(1);
   await quota.env.loadDashboard(true);
   await quota.flush();
-  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, {}, { forceRefresh: true }]);
-});
-
-test('confirmed manual account switch forces quota refresh during the manual cooldown', async t => {
-  const quota = await quotaRefreshHarness(t, { multiAccount: true });
-  await quota.env.refreshAccountQuotas();
-  await quota.startSwitch(false);
-  await quota.tick(2500);
-  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
-  await quota.startSwitch(true);
-  await quota.tick(2500);
-  assert.equal(quota.accountCalls.at(-2).groups, undefined, 'confirm identity before querying quota');
-  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }, { forceRefresh: true }]);
-  await quota.env.refreshAccountQuotas();
-  assert.deepEqual(quota.quotaCalls.at(-1), {});
-});
-
-test('enabling multi-account syncs quota once and usage sync only reloads dashboard data', async t => {
-  const quota = await quotaRefreshHarness(t);
-  await quota.env.change({ syncEnabled: true });
-  await quota.env.runUsageSync();
-  await quota.flush();
-  assert.deepEqual(quota.quotaCalls, []);
-  await quota.env.change({ multiAccount: true });
-  await quota.flush();
-  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
-  await quota.tick(180_000, false);
-  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
-});
-
-test('auto-switch verification requires near depletion and waits five minutes between forced requests', async t => {
-  const quota = await quotaRefreshHarness(t, { multiAccount: true, autoSwitchAccount: true });
-  quota.setQuota(0.05);
-  await quota.tick(15_000, false);
-  assert.deepEqual(quota.quotaCalls, [{}, {}]);
-  await quota.tick(0, true);
-  await quota.tick(0, false);
-  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }]);
-  await quota.tick(60_000, true);
-  assert.deepEqual(quota.quotaCalls.at(-1), {});
-  await quota.tick(239_999, false);
-  assert.deepEqual(quota.quotaCalls.at(-1), {});
-  await quota.tick(0, true);
-  await quota.tick(1, false);
-  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, {}, { forceRefresh: true }]);
+  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, { forceRefresh: true }]);
 });
 
 test('userBubbleStrength updates CSS variables and readable foreground contrast, and worked-for merges split/sibling triggers without duplicates or middle dots', async () => {
@@ -1639,30 +1174,6 @@ test('composerWorkingBeam cross-fades with ComposerQuotaHalo when active and sta
 
   p.context.__agyPowertools.dispose();
   assert.ok(unmounted >= 1);
-});
-
-test('SSH command paste observes setting changes without reinstalling its listener', async () => {
-  const p = page(true);
-  const settings = { enabled: true };
-  p.context.__agyInitialSettings = settings;
-  let change, enabled, installs = 0;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => { change = env.change; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.installSshCommandPaste = (_document, options) => { enabled = options.enabled; installs++; };
-  p.context.__agyPowertoolsHost = raw => {
-    const { id, method, settings: patch } = JSON.parse(raw);
-    if (method === 'settings.set') Object.assign(settings, patch);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(id, { ...settings }));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(enabled(), true);
-  await change({ sshCommandPaste: false });
-  assert.equal(enabled(), false);
-  await change({ sshCommandPaste: true });
-  assert.equal(enabled(), true);
-  assert.equal(installs, 1);
-  p.context.__agyPowertools.dispose();
 });
 
 test('sidebar folder drop observes setting changes, checks local Electron support, excludes SSH windows, and initializes global toast via sidebar', async () => {
@@ -2171,290 +1682,6 @@ test('response toolbar Copy button overrides clipboard with only the final respo
 });
 
 
-test('auto-switch waits for background running tabs and interactive banner supports target override, pause/resume, and immediate switch', async () => {
-  let runningIds = ['bg-conv-1'];
-  const switchedCalls = [];
-  const intervals = [];
-  const makeEl = tag => {
-    const el = {
-      tagName: String(tag || 'div').toUpperCase(),
-      dataset: {},
-      style: {},
-      className: '',
-      textContent: '',
-      value: '',
-      children: [],
-      listeners: new Map(),
-      isConnected: true,
-      append(...items) { this.children.push(...items); },
-      appendChild(item) { this.children.push(item); return item; },
-      remove() { this.isConnected = false; },
-      setAttribute() {},
-      getAttribute() { return null; },
-      removeAttribute() {},
-      addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); },
-      querySelector: () => null,
-      querySelectorAll: () => []
-    };
-    return el;
-  };
-  const body = makeEl('body');
-  const doc = {
-    readyState: 'complete',
-    head: makeEl('head'),
-    body,
-    documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
-    createElement: tag => makeEl(tag),
-    addEventListener() {},
-    querySelector: () => null,
-    querySelectorAll: () => []
-  };
-  const candA = { id: 'acct-b', email: 'b@example.com', alias: '备用号B' };
-  const candB = { id: 'acct-c', email: 'c@example.com', alias: '备用号C' };
-  const ctx = vm.createContext({
-    document: doc,
-    window: { addEventListener() {}, removeEventListener() {} },
-    location: { pathname: '/c/active-conv' },
-    AbortController,
-    React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
-    ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
-    HC: () => null,
-    __agyInitialSettings: { enabled: true, multiAccount: true, autoSwitchAccount: true },
-    __agyNativeAdapter: {
-      wrap: el => el,
-      executionState: () => ({ conversationId: 'active-conv', status: 1 }),
-      runningConversationIds: () => runningIds,
-      capabilities: () => ({ email: 'a@example.com', model: 'Claude Opus 5.5', models: [{ modelId: 'Claude Opus 5.5' }] }),
-      service: () => ({
-        retrieveUserQuotaSummary: async () => ({
-          response: { groups: [{ displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', remainingFraction: 0, resetTimeMs: Date.now() + 3600_000 }] }] }
-        })
-      }),
-      setEnabled() {}, setStageUpdates() {}, setEfficientIO() {}, setContextLimit() {}, setSidebarProjectLimit() {},
-      dispose() {}
-    },
-    __agyPowertoolsHost: raw => {
-      const msg = JSON.parse(raw);
-      if (msg.method === 'settings.get') ctx.__agyPowertoolsReceive(msg.id, { enabled: true, multiAccount: true, autoSwitchAccount: true });
-      else if (msg.method === 'accounts.list' || msg.method === 'accounts.syncActive') {
-        ctx.__agyPowertoolsReceive(msg.id, { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'a@example.com' }, candA, candB] });
-      } else if (msg.method === 'accounts.autoSwitchCandidate') {
-        assert.equal(msg.activeModel, 'Claude Opus 5.5');
-        ctx.__agyPowertoolsReceive(msg.id, { candidate: candA, candidates: [candA, candB], cooldownRemainingMs: 0 });
-      } else if (msg.method === 'accounts.switch') {
-        switchedCalls.push(msg);
-        ctx.__agyPowertoolsReceive(msg.id, { ok: true, relaunching: true });
-      } else {
-        ctx.__agyPowertoolsReceive(msg.id, {});
-      }
-    },
-    MutationObserver: class { observe() {} disconnect() {} },
-    setInterval: (fn, ms) => { const item = { fn, ms, cleared: false }; intervals.push(item); return intervals.length; },
-    clearInterval: id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; },
-    setTimeout: () => 1,
-    clearTimeout: () => {}
-  });
-  vm.runInContext(source, ctx);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  // 1. Background tab 'bg-conv-1' is running -> banner must NOT appear yet
-  assert.equal(body.children.some(c => c.dataset?.testid === 'agy-autoswitch-banner'), false);
-
-  // 2. Once background tab finishes, next poll opens interactive banner with target dropdown & buttons
-  runningIds = [];
-  const mainPoll = intervals.find(i => i.ms === 2000 && !i.cleared);
-  assert.ok(mainPoll);
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  const banner = body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
-  assert.ok(banner, 'expected interactive autoswitch banner');
-
-  const walk = (node, pred) => {
-    if (!node) return null;
-    if (pred(node)) return node;
-    for (const c of node.children || []) { const hit = walk(c, pred); if (hit) return hit; }
-    return null;
-  };
-  const select = walk(banner, n => n.dataset?.testid === 'agy-autoswitch-target-select');
-  const menu = walk(banner, n => n.dataset?.testid === 'agy-autoswitch-target-menu');
-  const optC = walk(banner, n => n.dataset?.testid === 'agy-autoswitch-target-option-acct-c');
-  const pauseBtn = walk(banner, n => n.dataset?.testid === 'agy-autoswitch-pause');
-  const nowBtn = walk(banner, n => n.dataset?.testid === 'agy-autoswitch-now');
-  assert.ok(select && menu && optC && pauseBtn && nowBtn);
-  assert.equal(select.tagName, 'BUTTON', 'auto-switch banner must use custom Antigravity dropdown rather than native <select>');
-  assert.equal(walk(banner, n => n.tagName === 'SELECT'), null);
-
-  // Open custom picker, select candB (acct-c), and pause countdown
-  for (const fn of select.listeners.get('click') || []) fn({ stopPropagation() {} });
-  for (const fn of optC.listeners.get('click') || []) fn({ stopPropagation() {} });
-  for (const fn of pauseBtn.listeners.get('click') || []) fn();
-  const countdownTick = intervals.find(i => i.ms === 1000 && !i.cleared);
-  for (let i = 0; i < 10; i++) countdownTick.fn();
-  assert.equal(switchedCalls.length, 0, 'paused countdown must not switch');
-
-  // Click Switch Now while another background tab starts running -> defers while preserving depletedGroupKey ('claude')
-  runningIds = ['bg-conv-2'];
-  for (const fn of nowBtn.listeners.get('click') || []) fn();
-  await new Promise(r => setImmediate(r));
-  assert.equal(switchedCalls.length, 0);
-
-  // Once background tab finishes, deferred resume re-queries candidates with preserved group key and lets us switch
-  runningIds = [];
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  const banner2 = body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
-  assert.ok(banner2, 'deferred banner must reappear once background tasks finish');
-  const optC2 = walk(banner2, n => n.dataset?.testid === 'agy-autoswitch-target-option-acct-c');
-  const nowBtn2 = walk(banner2, n => n.dataset?.testid === 'agy-autoswitch-now');
-  for (const fn of optC2.listeners.get('click') || []) fn({ stopPropagation() {} });
-  for (const fn of nowBtn2.listeners.get('click') || []) fn();
-  await new Promise(r => setImmediate(r));
-  assert.equal(switchedCalls.length, 1);
-  assert.equal(switchedCalls[0].accountId, 'acct-c');
-
-  ctx.__agyPowertools.dispose();
-});
-
-test('native-ui auto-switch resets switchingInProgress when relaunching is false without manualRestartRequired and preserves depletedGroupKey on deferral', async () => {
-  const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
-  const intervals = [];
-  const candidateGroupKeys = [];
-  const switchedCalls = [];
-  let runningIds = [];
-  let switchReply = { ok: true, unchanged: true, relaunching: false, manualRestartRequired: false };
-  const makeEl = tag => ({
-    tagName: String(tag || 'div').toUpperCase(),
-    dataset: {},
-    style: {},
-    className: '',
-    textContent: '',
-    children: [],
-    listeners: new Map(),
-    isConnected: true,
-    append(...items) { this.children.push(...items); },
-    appendChild(item) { this.children.push(item); return item; },
-    remove() { this.isConnected = false; },
-    contains() { return false; },
-    setAttribute() {},
-    getAttribute() { return null; },
-    removeAttribute() {},
-    addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); },
-    removeEventListener() {},
-    querySelector: () => null,
-    querySelectorAll: () => []
-  });
-  const body = makeEl('body');
-  const candA = { id: 'acct-b', email: 'b@example.com', alias: '备用号B' };
-  let capturedEnv = null;
-  const ctx = vm.createContext({
-    document: {
-      readyState: 'complete',
-      head: makeEl('head'),
-      body,
-      documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
-      createElement: tag => makeEl(tag),
-      addEventListener() {},
-      removeEventListener() {},
-      querySelector: () => null,
-      querySelectorAll: () => []
-    },
-    window: { addEventListener() {}, removeEventListener() {} },
-    location: { pathname: '/c/active-conv' },
-    AbortController,
-    React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
-    ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
-    HC: () => null,
-    __agyPanels: env => { capturedEnv = env; return { dispose() {} }; },
-    __agyInitialSettings: { enabled: true, multiAccount: true, autoSwitchAccount: true },
-    __agyNativeAdapter: {
-      wrap: el => el,
-      installPage: () => true,
-      executionState: () => ({ conversationId: 'active-conv', status: 1 }),
-      runningConversationIds: () => runningIds,
-      capabilities: () => ({ email: 'a@example.com', model: 'Claude Opus 5.5', models: [{ modelId: 'Claude Opus 5.5' }] }),
-      service: () => ({
-        retrieveUserQuotaSummary: async ({ forceRefresh } = {}) => ({
-          response: { groups: [
-            ...(forceRefresh ? [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', remainingFraction: 0 }] }] : []),
-            { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', remainingFraction: 0, resetTimeMs: Date.now() + 3600_000 }] }
-          ] }
-        })
-      }),
-      setEnabled() {}, setStageUpdates() {}, setEfficientIO() {}, setContextLimit() {}, setSidebarProjectLimit() {},
-      dispose() {}
-    },
-    __agyPowertoolsHost: raw => {
-      const msg = JSON.parse(raw);
-      if (msg.method === 'settings.get') ctx.__agyPowertoolsReceive(msg.id, { enabled: true, multiAccount: true, autoSwitchAccount: true });
-      else if (msg.method === 'accounts.list' || msg.method === 'accounts.syncActive') {
-        ctx.__agyPowertoolsReceive(msg.id, { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'a@example.com' }, candA] });
-      } else if (msg.method === 'accounts.autoSwitchCandidate') {
-        candidateGroupKeys.push(msg.depletedGroupKey);
-        ctx.__agyPowertoolsReceive(msg.id, { candidate: candA, candidates: [candA], cooldownRemainingMs: 0 });
-      } else if (msg.method === 'accounts.switch') {
-        switchedCalls.push(msg);
-        ctx.__agyPowertoolsReceive(msg.id, switchReply);
-      } else if (msg.method === 'accounts.refreshLocalQuotas') {
-        ctx.__agyPowertoolsReceive(msg.id, { ok: true, activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'a@example.com' }, candA] });
-      } else {
-        ctx.__agyPowertoolsReceive(msg.id, {});
-      }
-    },
-    MutationObserver: class { observe() {} disconnect() {} },
-    setInterval: (fn, ms) => { const item = { fn, ms, cleared: false }; intervals.push(item); return intervals.length; },
-    clearInterval: id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; },
-    setTimeout: () => 1,
-    clearTimeout: () => {}
-  });
-  vm.runInContext(source, ctx);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.ok(capturedEnv);
-
-  const walk = (node, pred) => {
-    if (!node) return null;
-    if (pred(node)) return node;
-    for (const c of node.children || []) { const hit = walk(c, pred); if (hit) return hit; }
-    return null;
-  };
-  const banner1 = body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
-  assert.ok(banner1);
-  assert.equal(candidateGroupKeys.at(-1), 'claude');
-
-  // 1. Trigger Switch Now while runningIds becomes non-empty -> defers preserving 'claude'
-  runningIds = ['bg-1'];
-  const now1 = walk(banner1, n => n.dataset?.testid === 'agy-autoswitch-now');
-  for (const fn of now1.listeners.get('click') || []) fn();
-  await new Promise(r => setImmediate(r));
-  assert.equal(switchedCalls.length, 0);
-
-  // 2. Resume after background task ends -> must pass 'claude' (NOT '') to accounts.autoSwitchCandidate!
-  runningIds = [];
-  const mainPoll = intervals.find(i => i.ms === 2000 && !i.cleared);
-  mainPoll.fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(candidateGroupKeys.at(-1), 'claude', 'deferred auto-switch must preserve depletedGroupKey');
-
-  // 3. Switch returns unchanged / relaunching: false without manualRestartRequired -> MUST NOT wedge switchingInProgress!
-  const banner2 = body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
-  assert.ok(banner2);
-  const now2 = walk(banner2, n => n.dataset?.testid === 'agy-autoswitch-now');
-  for (const fn of now2.listeners.get('click') || []) fn();
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(switchedCalls.length, 1);
-
-  // Prove switchingInProgress was cleanly reset: refreshAccountQuotas succeeds instead of skipping!
-  const postRefresh = await capturedEnv.refreshAccountQuotas();
-  assert.equal(postRefresh.ok, true);
-  assert.notEqual(postRefresh.skipped, true);
-  ctx.__agyPowertools.dispose();
-});
-
 test('long-conversation polling skips ring re-renders, completed response fiber walks, and unchanged refresh mounts (Issue #51)', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-long-51';
@@ -2755,162 +1982,6 @@ test('pure /compact metadata stays right-aligned under the matching user step th
   assert.equal(mounts().length, 1);
   p.context.__agyPowertools.dispose();
   assert.deepEqual(mounts(), []);
-});
-
-test('SSH remote window mounts remote AccountSwitcher, syncs per-host accounts, forwards windowStartedAtMs/accountKey, handles autoSwitchDeferred & SSH reconnect (PR #171)', async () => {
-  const p = page(true);
-  p.context.sshRemote = { kind: 'ssh', host: 'devbox' };
-  p.context.performance = { timeOrigin: 1730000123456.78 };
-  p.context.location.pathname = '/c/ssh-conv-1';
-  const calls = [];
-  const reconnectCalls = [];
-  let mountedSwitcher = 0;
-  let capturedEnv = null;
-  let quotaRemaining = 0.5;
-  let autoSwitchCandidateReply = { autoSwitchDeferred: true, candidates: [], cooldownRemainingMs: 0 };
-  const settingsParent = { children: [], insertBefore(n) { n.isConnected = true; this.children.push(n); } };
-  const settingsBtn = { isConnected: true, parentElement: settingsParent, nextSibling: null };
-  p.document.querySelector = sel => sel === '[data-testid="settings-button"]' ? settingsBtn : null;
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render() { if (mount.dataset?.agyPowertoolsRoot === 'account-switcher') mountedSwitcher++; },
-        unmount() {}
-      };
-    }
-  };
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
-  };
-  let currentCap = { email: 'Remote@Example.com', name: 'Remote User' };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => currentCap;
-  p.context.__agyNativeAdapter.startAccountLogin = async () => {
-    currentCap = { email: 'remote3@example.com', name: 'Remote Three' };
-  };
-  p.context.__agyNativeAdapter.reconnectSshWindow = async (host, opts) => {
-    reconnectCalls.push({ host, opts });
-    return { reconnected: false, manualReconnectRequired: true };
-  };
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [{
-          displayName: 'Gemini Models',
-          buckets: [{ bucketId: 'g-5h', window: '5h', remaining: { case: 'remainingFraction', value: quotaRemaining }, resetTime: null }]
-        }]
-      }
-    })
-  });
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, accountSwitcher: true, autoSwitchAccount: true });
-      } else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          isRemoteSsh: true,
-          sshHost: 'devbox',
-          sshManaged: true,
-          remoteCredentialMode: 'oauth-standalone',
-          canRecordQuota: true,
-          confirmedQuotaEmail: 'confirmed-remote@example.com',
-          vaultSupported: true,
-          activeId: 'ssh-1',
-          accounts: [
-            { id: 'ssh-1', email: 'remote@example.com', name: 'Remote User', hasCredential: true, groups: [] },
-            { id: 'ssh-2', email: 'remote2@example.com', name: 'Remote Two', hasCredential: true, groups: [] }
-          ]
-        });
-      } else if (req.method === 'accounts.autoSwitchCandidate') {
-        p.context.__agyPowertoolsReceive(req.id, autoSwitchCandidateReply);
-      } else if (req.method === 'accounts.switch') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          ok: true,
-          isRemoteSsh: true,
-          sshHost: 'devbox',
-          sshManaged: true,
-          sshReconnectRequired: true,
-          sshUsesCustomConfig: false,
-          relaunching: false,
-          account: { id: 'ssh-2', email: 'remote2@example.com', name: 'Remote Two' },
-          activeId: 'ssh-2',
-          accounts: [
-            { id: 'ssh-1', email: 'remote@example.com', name: 'Remote User', hasCredential: true, groups: [] },
-            { id: 'ssh-2', email: 'remote2@example.com', name: 'Remote Two', hasCredential: true, groups: [] }
-          ],
-          vaultSupported: true
-        });
-      } else if (req.method === 'accounts.prepareAdd') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, prevCredHash: 'h1', prevRefreshHash: 'r1' });
-      } else if (req.method === 'accounts.completeAdd') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          ok: true,
-          isRemoteSsh: true,
-          sshHost: 'devbox',
-          sshManaged: true,
-          sshReconnectRequired: true,
-          sshUsesCustomConfig: true,
-          account: { id: 'ssh-3', email: 'remote3@example.com', name: 'Remote Three' },
-          activeId: 'ssh-3',
-          accounts: [
-            { id: 'ssh-1', email: 'remote@example.com', name: 'Remote User', hasCredential: true, groups: [] },
-            { id: 'ssh-2', email: 'remote2@example.com', name: 'Remote Two', hasCredential: true, groups: [] },
-            { id: 'ssh-3', email: 'remote3@example.com', name: 'Remote Three', hasCredential: true, groups: [] }
-          ],
-          vaultSupported: true
-        });
-      } else p.context.__agyPowertoolsReceive(req.id, { ok: true, estimates: [] });
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, accountSwitcher: true, autoSwitchAccount: true };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 40));
-
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-account-switcher'), true);
-  assert.ok(mountedSwitcher >= 1);
-  assert.equal(calls.some(c => c.method === 'accounts.list'), true);
-  assert.equal(calls.some(c => c.method === 'accounts.syncActive'), true);
-  assert.equal(p.context.__agyPowertools.accounts?.sshHost, 'devbox');
-  assert.equal(p.context.__agyPowertools.accounts?.sshManaged, true);
-  assert.equal(p.context.__agyPowertools.accounts?.remoteCredentialMode, 'oauth-standalone');
-
-  // Verify windowStartedAtMs is floored performance.timeOrigin across state/dashboard/quota.observe/accounts.syncActive
-  await capturedEnv.loadDashboard(true);
-  await new Promise(resolve => setImmediate(resolve));
-  const stateReq = calls.find(c => c.method === 'state');
-  const dashReq = calls.find(c => c.method === 'dashboard');
-  const syncReq = calls.find(c => c.method === 'accounts.syncActive');
-  const obsReq = calls.find(c => c.method === 'quota.observe');
-  assert.equal(stateReq?.windowStartedAtMs, 1730000123456);
-  assert.equal(stateReq?.accountKey, 'remote@example.com');
-  assert.equal(dashReq?.windowStartedAtMs, 1730000123456);
-  assert.equal(syncReq?.windowStartedAtMs, 1730000123456);
-  assert.equal(obsReq?.windowStartedAtMs, 1730000123456);
-  assert.equal(obsReq?.accountKey, 'confirmed-remote@example.com');
-
-  // Depleted SSH quota with sshManaged=true queries autoSwitchCandidate and respects autoSwitchDeferred
-  quotaRemaining = 0;
-  await capturedEnv.refreshAccountQuotas('ssh-1');
-  await new Promise(r => setTimeout(r, 15));
-  assert.equal(calls.some(c => c.method === 'accounts.autoSwitchCandidate'), true);
-  assert.equal(calls.some(c => c.method === 'accounts.switch'), false);
-
-  // Manual SSH switch triggers reconnectSshWindow with allowHostConnect=true when sshUsesCustomConfig=false
-  const switchRes = await capturedEnv.switchAccount('ssh-2');
-  assert.equal(switchRes.sshReconnectRequired, true);
-  assert.equal(switchRes.manualReconnectRequired, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(reconnectCalls)), [{ host: 'devbox', opts: { allowHostConnect: true } }]);
-
-  // startAddAccount on SSH triggers reconnectSshWindow with allowHostConnect=false when sshUsesCustomConfig=true
-  const addRes = await capturedEnv.startAddAccount('Remote 3');
-  assert.equal(addRes.sshReconnectRequired, true);
-  assert.equal(addRes.manualReconnectRequired, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(reconnectCalls.at(-1))), { host: 'devbox', opts: { allowHostConnect: false } });
-
-  p.context.__agyPowertools.dispose();
 });
 
 test('auto-check update banner shows one-click update/dismiss and optional autoInstallUpdates waits for idle same-major only (Issue #45)', async () => {
@@ -3828,8 +2899,7 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
           schemaVersion: 1,
           pluginVersion: '2.16.9',
           exportedAt: '2026-11-27T00:00:00.000Z',
-          settings: { ...storedSettings },
-          strippedProxyAuth: true
+          settings: { ...storedSettings }
         });
       } else if (req.method === 'settings.import') {
         const parsed = JSON.parse(req.payload);
@@ -3839,8 +2909,7 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
           settings: { ...storedSettings },
           appliedCount: 4,
           importedKeys,
-          skippedKeys: ['futureFlag'],
-          strippedProxyAuth: true
+          skippedKeys: ['futureFlag']
         });
       } else if (req.method === 'settings.set') {
         storedSettings = { ...storedSettings, ...req.settings };
@@ -3856,7 +2925,6 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
 
   const expRes = await p.env.exportSettings();
   assert.equal(expRes.ok, true);
-  assert.equal(expRes.strippedProxyAuth, true);
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0].download, 'agy-powertools-settings.json');
   assert.equal(downloads[0].href, 'blob:mock-settings-1');
@@ -3864,7 +2932,6 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
   const exportedObj = JSON.parse(createdBlobText);
   assert.equal(exportedObj.format, 'agy-powertools-settings');
   assert.equal(exportedObj.schemaVersion, 1);
-  assert.equal('strippedProxyAuth' in exportedObj, false);
 
   await assert.rejects(() => p.env.importSettings('   '), /为空|empty/i);
   await assert.rejects(() => p.env.importSettings('a'.repeat(128 * 1024 + 1)), /128 KB/);
@@ -3878,7 +2945,6 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
   assert.equal(impRes.ok, true);
   assert.equal(impRes.appliedCount, 4);
   assert.deepEqual(Array.from(impRes.skippedKeys), ['futureFlag']);
-  assert.equal(impRes.strippedProxyAuth, true);
   assert.equal(impRes.missingFont, 'PingFang SC');
   assert.equal(p.env.options().compact, false);
   assert.equal(p.env.options().language, 'en');
@@ -3959,11 +3025,11 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
     capabilities: () => ({ models: [] }),
     change: async () => {},
     resetSettings: async () => {},
-    exportSettings: async () => { exportCalls++; return { ok: true, strippedProxyAuth: true }; },
+    exportSettings: async () => { exportCalls++; return { ok: true }; },
     importSettings: async raw => {
       importPayloads.push(raw);
       if (importMode === 'error') throw new Error('Invalid settings format');
-      return { ok: true, appliedCount: 5, skippedKeys: [], strippedProxyAuth: true, missingFont: 'PingFang SC' };
+      return { ok: true, appliedCount: 5, skippedKeys: [], missingFont: 'PingFang SC' };
     }
   });
 
@@ -4010,7 +3076,6 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
   assert.equal(exportStatus.props.role, 'status');
   const exportMsg = exportStatus.children.join('');
   assert.match(exportMsg, /已导出配置/);
-  assert.match(exportMsg, /代理账号密码/);
   assert.doesNotMatch(exportMsg, /[\u00b7\u2022\u2027\u30fb]/);
 
   // Clicking import triggers hidden file input click, and selecting a file calls env.importSettings
@@ -4034,7 +3099,6 @@ test('Issue #88: exportSettings/importSettings handle downloads, size guards, cr
   assert.match(importMsg, /已导入配置/);
   assert.match(importMsg, /5/);
   assert.match(importMsg, /PingFang SC/);
-  assert.match(importMsg, /代理账号密码/);
   assert.doesNotMatch(importMsg, /[\u00b7\u2022\u2027\u30fb]/);
 
   // Invalid file renders inline error alert with zero middle dots
@@ -4687,74 +3751,6 @@ test('overview native title tooltips preserve original English key across langua
   assert.equal(pop.isConnected, false);
 });
 
-test('accounts.syncActive switchMismatch surfaces a clear error toast without middle dots (Issue #97)', async () => {
-  const p = page(true);
-  const toasts = [];
-  let env = null;
-  const customizations = { isConnected: true, nextSibling: null, parentElement: { insertBefore(n) { n.isConnected = true; } } };
-  p.document.querySelector = sel => sel === 'a[href="/customizations"]' ? customizations : null;
-  p.context.um = () => payload => { toasts.push(payload); };
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    useEffect: fn => { fn(); }
-  };
-  p.context.ReactDOM = {
-    createRoot: () => ({
-      render(el) { if (typeof el?.type === 'function') el.type(el.props || {}); },
-      unmount() {}
-    })
-  };
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => ({ email: 'old@example.com', name: 'Old', plan: 'Pro', planId: 'pro' });
-  p.context.__agyNativeAdapter.service = () => ({ retrieveUserQuotaSummary: async () => ({ response: { groups: [] } }) });
-  p.context.__agyPanels = value => { env = value; return { Sidebar: () => null, Page: () => null, dispose() {} }; };
-
-  let lang = 'zh-CN';
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, language: lang });
-      } else if (req.method === 'settings.set') {
-        if (req.settings?.language) lang = req.settings.language;
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, language: lang });
-      } else if (req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          activeId: 'acct-old',
-          accounts: [
-            { id: 'acct-old', email: 'old@example.com', hasCredential: true },
-            { id: 'acct-target', email: 'target@example.com', hasCredential: false }
-          ],
-          switchMismatch: { expectedEmail: 'target@example.com', actualEmail: 'old@example.com' }
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(env);
-
-  await env.refreshAccountQuotas('acct-old');
-  const zhToast = toasts.find(t => t.tag === 'agy-account-switch-mismatch');
-  assert.ok(zhToast);
-  assert.equal(zhToast.message, '切号未生效：当前登录的仍是其他账号，已标记目标凭据失效，请重新登录目标账号。');
-  assert.doesNotMatch(zhToast.message, /[\u00b7\u2022\u2027\u30fb]/);
-
-  toasts.length = 0;
-  await env.change({ language: 'en' });
-  await env.refreshAccountQuotas('acct-old');
-  const enToast = toasts.find(t => t.tag === 'agy-account-switch-mismatch');
-  assert.ok(enToast);
-  assert.equal(enToast.message, 'Account switch failed: logged in as another account. Please re-login the target account.');
-  assert.doesNotMatch(enToast.message, /[\u00b7\u2022\u2027\u30fb]/);
-
-  p.context.__agyPowertools.dispose();
-});
-
 test('About panel surfaces update.install error message when request rejects (Issue #96)', async () => {
   const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const head = { append() {} };
@@ -5117,112 +4113,6 @@ test('SessionStatsDetails removes Cache observation while keeping Cache hit', as
   p.context.__agyPowertools.dispose();
 });
 
-test('PR #102: refreshAccount skips quota.observe on pendingSwitchIgnored/syncSkipped and surfaces toast on credentialMismatch.afterSwitch', async () => {
-  const p = page(true);
-  const calls = [];
-  const toasts = [];
-  let syncReply = {
-    activeId: 'acct-a',
-    accounts: [{ id: 'acct-a', email: 'alpha@example.com', hasCredential: true }],
-    pendingSwitchIgnored: true,
-    syncSkipped: true
-  };
-  let capturedEnv = null;
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props, children }),
-    useEffect: fn => { fn(); }
-  };
-  const custLink = { isConnected: true, nextSibling: null, parentElement: { insertBefore(n) { n.isConnected = true; } } };
-  p.document.querySelector = sel => sel === 'a[href="/customizations"]' ? custLink : null;
-  p.context.ReactDOM = {
-    createRoot: () => ({
-      render(tree) { if (typeof tree?.type === 'function') tree.type(tree.props || {}); },
-      unmount() {}
-    })
-  };
-  p.context.um = () => payload => toasts.push(payload);
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alpha@example.com', name: 'Alpha' });
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [{
-          displayName: 'Gemini Models',
-          buckets: [{ bucketId: 'g-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0 }, resetTime: null }]
-        }]
-      }
-    })
-  });
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, dispose() {} };
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, autoSwitchAccount: true, language: 'zh-CN' });
-      } else if (req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, syncReply);
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, activeId: 'acct-a', accounts: syncReply.accounts });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, autoSwitchAccount: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-  assert.ok(capturedEnv);
-
-  // 1. pendingSwitchIgnored / syncSkipped MUST skip quota.observe and autoSwitchCandidate
-  const obsBefore = calls.filter(c => c.method === 'quota.observe').length;
-  await capturedEnv.refreshAccountQuotas('acct-a');
-  assert.equal(calls.filter(c => c.method === 'quota.observe').length, obsBefore);
-  assert.equal(calls.some(c => c.method === 'accounts.autoSwitchCandidate'), false);
-
-  // 2. syncSkipped alone also skips quota.observe
-  syncReply = {
-    activeId: 'acct-a',
-    accounts: [{ id: 'acct-a', email: 'alpha@example.com', hasCredential: true }],
-    syncSkipped: true
-  };
-  await capturedEnv.refreshAccountQuotas('acct-a');
-  assert.equal(calls.filter(c => c.method === 'quota.observe').length, obsBefore);
-
-  // 3. credentialMismatch.afterSwitch surfaces switch-mismatch toast and skips quota.observe
-  toasts.length = 0;
-  syncReply = {
-    activeId: 'acct-a',
-    accounts: [
-      { id: 'acct-a', email: 'alpha@example.com', hasCredential: true },
-      { id: 'acct-b', email: 'beta@example.com', hasCredential: false }
-    ],
-    credentialMismatch: { uiEmail: 'alpha@example.com', targetEmail: 'beta@example.com', afterSwitch: true }
-  };
-  await capturedEnv.refreshAccountQuotas('acct-a');
-  assert.equal(calls.filter(c => c.method === 'quota.observe').length, obsBefore);
-  const mismatchToast = toasts.find(t => t.tag === 'agy-account-switch-mismatch');
-  assert.ok(mismatchToast);
-  assert.doesNotMatch(mismatchToast.message, /[\u00b7\u2022\u2027\u30fb]/);
-
-  toasts.length = 0;
-  syncReply = {
-    ...syncReply,
-    canRecordQuota: false,
-    switchMismatch: { reason: 'desktop-chimera-credential', expectedEmail: 'beta@example.com', actualEmail: 'alpha@example.com' },
-    credentialMismatch: { ...syncReply.credentialMismatch, quarantined: true }
-  };
-  await capturedEnv.refreshAccountQuotas('acct-a');
-  assert.equal(calls.filter(c => c.method === 'quota.observe').length, obsBefore);
-  const quarantineToast = toasts.find(t => t.tag === 'agy-account-switch-mismatch');
-  assert.match(quarantineToast?.message, /已自动隔离.*添加账号.*重新登录/);
-  assert.doesNotMatch(quarantineToast.message, /[\u00b7\u2022\u2027\u30fb]/);
-
-  p.context.__agyPowertools.dispose();
-});
-
 test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution and wires launcher.mac* handlers', async () => {
   const { mkdtempSync, writeFileSync, rmSync, readFileSync: readFs } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -5235,33 +4125,7 @@ test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution a
   let stop, receiveEvent, lastReply;
   const macCalls = [];
   let confirmed = '';
-  const fakeAccounts = {
-    list: () => ({ activeId: 'a1', accounts: [{ id: 'a1', email: 'a@example.com' }, { id: 'b1', email: 'b@example.com' }], vaultSupported: true }),
-    confirmedQuotaEmail: () => confirmed,
-    canRecordQuota: (email, { multiAccountEnabled = true } = {}) => {
-      if (!multiAccountEnabled) return true;
-      const clean = String(email || '').trim().toLowerCase();
-      return Boolean(clean && confirmed && confirmed === clean);
-    },
-    clearConfirmedQuota: () => { confirmed = ''; },
-    syncActive: snapshot => {
-      if (snapshot?.email === 'pending@example.com') {
-        confirmed = '';
-        return { activeId: 'a1', accounts: [{ id: 'a1', email: 'a@example.com' }], confirmedQuotaEmail: '', canRecordQuota: false, pendingSwitchIgnored: true, syncSkipped: true };
-      }
-      confirmed = String(snapshot?.email || '').trim().toLowerCase();
-      return { activeId: 'a1', accounts: [{ id: 'a1', email: confirmed }, { id: 'b1', email: 'b@example.com' }], confirmedQuotaEmail: confirmed, canRecordQuota: Boolean(confirmed) };
-    },
-    completeAdd: async () => {
-      confirmed = '';
-      return { ok: true, accountChanged: true, relaunching: true, account: { id: 'b1', email: 'b@example.com' }, activeId: 'b1', accounts: [{ id: 'a1', email: 'a@example.com' }, { id: 'b1', email: 'b@example.com' }] };
-    },
-    switchAccount: async () => {
-      confirmed = '';
-      return { ok: true, relaunching: true, account: { id: 'b1', email: 'b@example.com' }, activeId: 'b1', accounts: [{ id: 'a1', email: 'a@example.com' }, { id: 'b1', email: 'b@example.com' }] };
-    }
-  };
-  try {
+    try {
     writeFileSync(portFile, '12345\n');
     writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: true }));
     globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/a' }] });
@@ -5270,7 +4134,6 @@ test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution a
       dataDir,
       platform: 'darwin',
       home: '/Users/demo',
-      accountsStore: fakeAccounts,
       macLauncher: {
         inspect: opts => { macCalls.push({ fn: 'inspect', opts }); return { supported: true, exists: false, cliCommand: 'node launch' }; },
         create: opts => { macCalls.push({ fn: 'create', opts }); return { ok: true, exists: true, appPath: '/Users/demo/Applications/Antigravity (Powertools).app' }; },
@@ -5302,21 +4165,7 @@ test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution a
       return lastReply;
     };
 
-    // Unconfirmed account: dashboard & quota.observe & switch & completeAdd must NOT write timeline
-    await rpc('dashboard', { accountKey: 'unconfirmed@example.com' });
-    const obsSkipped = await rpc('quota.observe', { groups: [], accountKey: 'unconfirmed@example.com' });
-    assert.equal(obsSkipped.skipped, true);
-    await rpc('accounts.switch', { accountId: 'b1' });
-    await rpc('accounts.completeAdd', { email: 'b@example.com' });
-    await rpc('accounts.syncActive', { snapshot: { email: 'pending@example.com' } });
-    let timelineExists = false;
-    try { readFs(join(dataDir, 'account-timeline.json'), 'utf8'); timelineExists = true; } catch {}
-    assert.equal(timelineExists, false);
-
-    // Confirmed syncActive records quota timeline and allows quota.observe
-    await rpc('accounts.syncActive', { snapshot: { email: 'a@example.com' } });
-    const timeline = JSON.parse(readFs(join(dataDir, 'account-timeline.json'), 'utf8'));
-    assert.equal(timeline.at(-1)?.email, 'a@example.com');
+    // Single local account: quota.observe records the window's signed-in account
     const obsAllowed = await rpc('quota.observe', { groups: [], accountKey: 'a@example.com' });
     assert.equal(obsAllowed.skipped, undefined);
 
@@ -6294,10 +5143,10 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
   assert.equal(semHalo.props['data-halo-tone'], 'semantic');
   assert.ok(findAll(semHalo, n => n.type === 'linearGradient').length === 1);
 
-  // Sidebar footer mounts only AccountSwitcher above settingsBtn (no sidebar quota strip) with zero insertBefore ping-pong
+  // Sidebar footer keeps only the native settings button (no sidebar quota strip) with zero insertBefore ping-pong
   assert.deepEqual(
     sidebarFooter.children.map(c => c.dataset?.agyPowertoolsRoot || 'settings-btn'),
-    ['account-switcher', 'settings-btn']
+    ['settings-btn']
   );
   const insertsBeforeStableRefresh = sidebarInsertCalls;
   await env.refreshState();
@@ -6393,8 +5242,8 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
   const nativeEntrySrc = source.slice(source.indexOf('function NativeEntry('), source.indexOf('function ToolDetails('));
   assert.equal(nativeEntrySrc.includes('useRevision'), false, 'NativeEntry must not call useRevision() to preserve Issue #89 IME guard');
 
-  // 4. Single-account mode unmounts AccountSwitcher cleanly leaving only settings-btn
-  await env.change({ multiAccount: false });
+  // 4. The sidebar footer still holds only settings-btn after a settings change
+  await env.change({ composerQuota: true });
   assert.equal(rootMounts.has('account-switcher'), false);
   assert.deepEqual(
     sidebarFooter.children.filter(c => c.isConnected).map(c => c.dataset?.agyPowertoolsRoot || 'settings-btn'),
@@ -7256,7 +6105,6 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   assert.equal(loadSyncStatusCalls, 1, 'MultiDeviceSyncSection must call loadSyncStatus once when syncEnabled becomes true');
   assert.ok(findByTestId(tree, 'agy-sync-device-name-input'));
   assert.ok(findByTestId(tree, 'agy-sync-dir-input'));
-  assert.ok(findByTestId(tree, 'agy-sync-ssh-hosts-input'));
   assert.ok(findByTestId(tree, 'agy-sync-save-btn'));
   const syncNowBtn = findByTestId(tree, 'agy-sync-now-btn');
   const privacySwitch = findByTestId(tree, 'agy-setting-syncPrivacyMode');
@@ -7284,16 +6132,7 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   searchInput.props.onChange({ target: { value: '' } });
   tree = renderSettings();
 
-  // 1-click SSH host chips toggle host in input and Copy Agent setup prompt copies prompt
-  assert.ok(findByTestId(tree, 'agy-sync-ssh-suggestions'));
-  const nasChip = findByTestId(tree, 'agy-sync-ssh-chip-nas');
-  assert.ok(nasChip);
-  assert.equal(nasChip.props['aria-pressed'], false);
-  nasChip.props.onClick();
-  tree = renderSettings();
-  assert.equal(findByTestId(tree, 'agy-sync-ssh-hosts-input').props.value, 'nas');
-  assert.equal(findByTestId(tree, 'agy-sync-ssh-chip-nas').props['aria-pressed'], true);
-
+  // Copy Agent setup prompt copies prompt
   const copyPromptBtn = findByTestId(tree, 'agy-sync-copy-prompt-btn');
   assert.ok(copyPromptBtn);
   await copyPromptBtn.props.onClick();
@@ -7301,17 +6140,11 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   tree = renderSettings();
   assert.equal(copiedTexts.length, 1);
   assert.match(copiedTexts[0], /SYNC_AGENT\.md/);
-  assert.match(copiedTexts[0], /--ssh "nas"/);
   assert.doesNotMatch(copiedTexts[0], /[\u00b7\u2022\u2027\u30fb]/);
   const copyFeedback = findByTestId(tree, 'agy-sync-feedback');
   assert.ok(copyFeedback);
   assert.equal(copyFeedback.props['data-tone'], 'ok');
   assert.doesNotMatch(collectText(copyFeedback), /[\u00b7\u2022\u2027\u30fb]/);
-
-  // Toggle chip off removes host cleanly
-  findByTestId(tree, 'agy-sync-ssh-chip-nas').props.onClick();
-  tree = renderSettings();
-  assert.equal(findByTestId(tree, 'agy-sync-ssh-hosts-input').props.value, '');
 
   await syncNowBtn.props.onClick();
   await new Promise(r => setImmediate(r));
@@ -7941,7 +6774,7 @@ test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step 
   p.context.__agyPowertools.dispose();
 });
 
-test('Issue #135 long paste auto-attaches unique .txt files with strict safety guards and rejection recovery, and env exposes detectProxies', async () => {
+test('Issue #135 long paste auto-attaches unique .txt files with strict safety guards and rejection recovery', async () => {
   const setup = (initialSettings = {}, { attachImpl, existingAttachments = () => [], supportedMimeTypes, sshRemote = null, execCommandImpl, pasteError, pasteFileMaxBytes } = {}) => {
     const p = page(true);
     let env = null;
@@ -8044,15 +6877,6 @@ test('Issue #135 long paste auto-attaches unique .txt files with strict safety g
     };
     return { p, env, hostCalls, attachedBatches, dispatchedEvents, execCalls, pasteCalls, fileReferences, composerEditable, lexicalEditor, firePaste, settlePaste };
   };
-
-  // 1. env.detectProxies calls proxy.detect RPC
-  {
-    const s = setup();
-    const res = await s.env.detectProxies();
-    assert.equal(res.ok, true);
-    assert.ok(s.hostCalls.some(c => c.method === 'proxy.detect'));
-    s.p.context.__agyPowertools.dispose();
-  }
 
   // 2. pasteCollapse: false is a strict zero-op
   {
@@ -8896,77 +7720,6 @@ test('PR #166: native-ui syncs defaults, wires installAutoAllow with localizer.o
   assert.equal(capturedInstallOpts.signal.aborted, true);
 });
 
-test('Issue #168: native-ui exposes windowsDirectLauncher env bridge mirroring macDirectLauncher on Windows and no-oping on macOS', async () => {
-  // 1. Non-Windows host skips launcher.windowsDirectStatus RPC
-  const macPage = page(true);
-  const macCalls = [];
-  let macEnv = null;
-  macPage.context.__agyPlatform = 'darwin';
-  macPage.context.__agyNativeAdapter.installPage = () => true;
-  macPage.context.__agyPanels = env => { macEnv = env; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  macPage.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    macCalls.push(req.method);
-    queueMicrotask(() => macPage.context.__agyPowertoolsReceive?.(req.id, { enabled: true }));
-  };
-  vm.runInContext(source, macPage.context);
-  assert.equal(await macEnv.refreshWindowsDirectLauncher(), null);
-  assert.equal(macCalls.includes('launcher.windowsDirectStatus'), false);
-  macPage.context.__agyPowertools.dispose();
-
-  // 2. Windows host wires all 4 launcher.windowsDirect* RPCs, dedupes concurrent refresh, and emits revisions
-  const winPage = page(true);
-  const winCalls = [];
-  let winEnv = null;
-  winPage.context.__agyPlatform = 'win32';
-  winPage.context.__agyNativeAdapter.installPage = () => true;
-  winPage.context.__agyPanels = env => { winEnv = env; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  winPage.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    winCalls.push(req.method);
-    queueMicrotask(() => {
-      if (req.method === 'launcher.windowsDirectStatus') {
-        winPage.context.__agyPowertoolsReceive?.(req.id, { supported: true, installed: false, shortcutPath: 'C:\\Desktop\\Antigravity.lnk' });
-      } else if (req.method === 'launcher.windowsDirectCreate') {
-        winPage.context.__agyPowertoolsReceive?.(req.id, { ok: true, installed: true, shortcutPath: 'C:\\Desktop\\Antigravity.lnk' });
-      } else if (req.method === 'launcher.windowsDirectRemove') {
-        winPage.context.__agyPowertoolsReceive?.(req.id, { ok: true, installed: false });
-      } else if (req.method === 'launcher.windowsDirectReveal') {
-        winPage.context.__agyPowertoolsReceive?.(req.id, { ok: true });
-      } else {
-        winPage.context.__agyPowertoolsReceive?.(req.id, { enabled: true });
-      }
-    });
-  };
-  vm.runInContext(source, winPage.context);
-  assert.equal(winEnv.windowsDirectLauncher(), null);
-
-  let notifyCount = 0;
-  const unsub = winEnv.subscribe(() => { notifyCount++; });
-  const [s1, s2] = await Promise.all([winEnv.refreshWindowsDirectLauncher(), winEnv.refreshWindowsDirectLauncher()]);
-  assert.deepEqual(s1, s2);
-  assert.equal(winCalls.filter(m => m === 'launcher.windowsDirectStatus').length, 1, 'Concurrent refresh calls must dedupe');
-  assert.equal(winEnv.windowsDirectLauncher()?.installed, false);
-  assert.ok(notifyCount >= 1);
-
-  const createdRes = await winEnv.createWindowsDirectLauncher();
-  assert.equal(createdRes.ok, true);
-  assert.equal(winEnv.windowsDirectLauncher()?.installed, true);
-  assert.equal(winEnv.windowsDirectLauncher()?.supported, true);
-
-  const revealedRes = await winEnv.revealWindowsDirectLauncher();
-  assert.equal(revealedRes.ok, true);
-  assert.equal(winCalls.includes('launcher.windowsDirectReveal'), true);
-
-  const removedRes = await winEnv.removeWindowsDirectLauncher();
-  assert.equal(removedRes.ok, true);
-  assert.equal(winEnv.windowsDirectLauncher()?.installed, false);
-
-  unsub();
-  winPage.context.__agyPowertools.dispose();
-  assert.equal(winEnv.windowsDirectLauncher(), null);
-});
-
 test('PR #172: sidebarMonitor receives focus/unfocusedFinishedIds/preview helpers and syncs unified unreadCount with taskbar badge', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-unread-1';
@@ -9565,213 +8318,6 @@ test('same-version bundleHash mismatch disposes and re-initializes native-ui and
   uiB.dispose();
   assert.equal(p.context.__agyPowertools, undefined);
   assert.equal(adapterB.active, false);
-});
-
-test('native-client and native-ui wire manual OAuth authorization code fallback login and re-hydrate auth status on cancel (#195)', async () => {
-  const clientSource = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
-  const p = page(true);
-  p.context.B = { createElement: () => ({}) };
-  p.context.URL = URL;
-  p.context.globalThis = p.context;
-
-  let snap = {
-    active: false,
-    authUrl: '',
-    mode: 'none'
-  };
-  let currentEmail = 'alpha@example.com';
-  const sessionListeners = [];
-  const authCalls = [];
-  let resolveRedirectLogin = null;
-  let redirectOptions;
-  let supportAuthCode = false;
-
-  const authSvc = {
-    getLoginSessionSnapshot: () => snap,
-    onDidChangeLoginSession: cb => {
-      sessionListeners.push(cb);
-      return { dispose() { const i = sessionListeners.indexOf(cb); if (i >= 0) sessionListeners.splice(i, 1); } };
-    },
-    loginWithRedirect: options => {
-      redirectOptions = JSON.parse(JSON.stringify(options));
-      snap = { active: true, authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A4000%2Fauth%2Fcallback', mode: 'loopback' };
-      for (const cb of sessionListeners) cb(snap);
-      return new Promise(resolve => { resolveRedirectLogin = resolve; });
-    },
-    cancelLogin: async () => {
-      authCalls.push('cancelLogin');
-      snap = { active: false, authUrl: '', mode: 'none' };
-    },
-    checkCurrentAuthStatus: async () => {
-      authCalls.push('checkCurrentAuthStatus');
-    },
-    refreshUserStatus: async () => {
-      authCalls.push('refreshUserStatus');
-    }
-  };
-
-  const storeState = {
-    userStatus: {
-      get email() { return currentEmail; },
-      get name() { return currentEmail.split('@')[0]; },
-      userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' }
-    }
-  };
-  const rootEl = {
-    '__reactFiber$test': {
-      tag: 10,
-      type: {},
-      memoizedProps: { value: { core: { authService: authSvc } } },
-      return: {
-        tag: 10,
-        type: {},
-        memoizedProps: { value: { store: { getState: () => storeState, dispatch() {} } } },
-        return: {
-          tag: 10,
-          type: {},
-          memoizedProps: {
-            value: {
-              forkConversation() {},
-              retrieveUserQuotaSummary: async () => ({ response: { groups: [] } })
-            }
-          },
-          return: null
-        }
-      }
-    }
-  };
-  p.document.body.firstElementChild = rootEl;
-  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-
-  let capturedEnv = null;
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
-  };
-  const hostCalls = [];
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    hostCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, language: 'zh-CN' });
-      } else if (req.method === 'accounts.prepareAdd') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, backedUpId: 'acct-a', prevCredHash: 'H_A', prevRefreshHash: 'R_A', activeId: 'acct-a', accounts: [] });
-      } else if (req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, { activeId: 'acct-b', accounts: [{ id: 'acct-b', email: currentEmail, hasCredential: true }] });
-      } else if (req.method === 'accounts.completeAdd') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, relaunching: false, manualRestartRequired: true, account: { id: 'acct-b', email: currentEmail }, activeId: 'acct-b', accounts: [{ id: 'acct-b', email: currentEmail, hasCredential: true }] });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-
-  vm.runInContext(clientSource, p.context);
-  const adapter = p.context.__agyNativeAdapter;
-  adapter.installPage = () => true;
-  vm.runInContext(source, p.context);
-  assert.ok(capturedEnv);
-
-  // 1. Without switchLoginToAuthCode & submitLoginAuthCode, canSwitchToAuthCode is false
-  assert.equal(capturedEnv.loginSession().canSwitchToAuthCode, false);
-
-  // 2. Enable authService manual auth-code methods and verify capability detection + event snapshots
-  const switchCalls = [];
-  const submitCalls = [];
-  authSvc.switchLoginToAuthCode = async (openBrowser = false) => {
-    switchCalls.push(openBrowser);
-    snap = {
-      active: true,
-      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback',
-      mode: 'authCode'
-    };
-    for (const cb of sessionListeners) cb(snap);
-    return snap;
-  };
-  authSvc.submitLoginAuthCode = async code => {
-    submitCalls.push(code);
-    if (code === 'expired-code') return { accepted: false, retryError: 'Authorization code expired' };
-    supportAuthCode = true;
-    currentEmail = 'beta@example.com';
-    snap = { active: false, authUrl: '', mode: 'none' };
-    resolveRedirectLogin?.();
-    return { accepted: true };
-  };
-
-  const observedSessions = [];
-  const unsub = capturedEnv.onLoginSessionChange(s => observedSessions.push({ ...s }));
-
-  // Start add-account flow (keeps loginWithRedirect pending)
-  const addPromise = capturedEnv.startAddAccount('WSL2 备用');
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(redirectOptions, {
-    isGcpTos: false, enableBusinessLogin: true,
-    additionalScopes: ['https://www.googleapis.com/auth/aicode']
-  });
-  assert.equal(capturedEnv.loginSession().mode, 'loopback');
-  assert.equal(capturedEnv.loginSession().canSwitchToAuthCode, true);
-  assert.equal(observedSessions.at(-1)?.canSwitchToAuthCode, true);
-
-  // Switch to auth-code mode: ALWAYS passes openBrowser = false
-  const switched = await capturedEnv.switchLoginToAuthCode({ openBrowser: false });
-  assert.deepEqual(switchCalls, [false]);
-  assert.deepEqual({ ...switched }, {
-    active: true,
-    authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback',
-    mode: 'authCode',
-    canSwitchToAuthCode: true
-  });
-
-  // Empty code is rejected cleanly before hitting authService
-  const emptyRes = await capturedEnv.submitLoginAuthCode('   ');
-  assert.equal(emptyRes.accepted, false);
-  assert.ok(emptyRes.retryError.length > 0);
-  assert.equal(submitCalls.length, 0);
-
-  // Plain invalid code surfaces retryError cleanly
-  const badRes = await capturedEnv.submitLoginAuthCode('  expired-code  ');
-  assert.deepEqual({ ...badRes }, { accepted: false, retryError: 'Authorization code expired' });
-  assert.deepEqual(submitCalls, ['expired-code']);
-
-  // URL without ?code= falls back to trimmed string
-  authSvc.submitLoginAuthCode = async code => {
-    submitCalls.push(code);
-    if (code.startsWith('https://')) return { accepted: false, retryError: 'Missing code query param' };
-    currentEmail = 'beta@example.com';
-    snap = { active: false, authUrl: '', mode: 'none' };
-    resolveRedirectLogin?.();
-    return { accepted: true };
-  };
-  const noCodeUrlRes = await capturedEnv.submitLoginAuthCode('https://antigravity.google/oauth-callback?state=only');
-  assert.deepEqual({ ...noCodeUrlRes }, { accepted: false, retryError: 'Missing code query param' });
-  assert.equal(submitCalls.at(-1), 'https://antigravity.google/oauth-callback?state=only');
-
-  // Full callback URL with ?code= extracts decoded code, resolves loginWithRedirect, and finishes startAddAccount -> completeAdd
-  const okRes = await capturedEnv.submitLoginAuthCode('  https://antigravity.google/oauth-callback?state=xyz&code=4%2F0AeanS0validCode#done  ');
-  assert.deepEqual({ ...okRes }, { accepted: true, retryError: '' });
-  assert.equal(submitCalls.at(-1), '4/0AeanS0validCode');
-
-  const completed = await addPromise;
-  assert.equal(completed.ok, true);
-  assert.equal(completed.account?.email, 'beta@example.com');
-  assert.ok(hostCalls.some(c => c.method === 'accounts.completeAdd' && c.email === 'beta@example.com'));
-  void supportAuthCode;
-  unsub();
-
-  // 3. cancelAccountLogin calls cancelLogin followed by checkCurrentAuthStatus and refreshUserStatus (even if checkCurrentAuthStatus rejects)
-  authCalls.length = 0;
-  authSvc.checkCurrentAuthStatus = async () => {
-    authCalls.push('checkCurrentAuthStatus');
-    throw new Error('transient status error');
-  };
-  const cancelRes = await capturedEnv.cancelAccountLogin();
-  assert.equal(cancelRes, true);
-  assert.deepEqual(authCalls, ['cancelLogin', 'checkCurrentAuthStatus', 'refreshUserStatus']);
-
-  p.context.__agyPowertools.dispose();
-  adapter.dispose();
 });
 
 test('Issue #208 native-ui wiring: toggling includeCliUsage refreshes the dashboard immediately', async () => {
@@ -10721,231 +9267,6 @@ test('Issue #254: ComposerHalo renders subtle closed full-perimeter track behind
   assert.equal(emptyPaths[0].props.d, emptyPaths[1].props.d);
   assert.equal(emptyPaths[0].props.d.endsWith(' Z'), true);
   assert.equal(emptyPaths[1].props.strokeDasharray, '4 4');
-});
-
-test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and depletion auto-switch across any, gemini, claude, and active modes', async t => {
-  async function createHarness({ autoSwitchQuotaGroup = 'any', model = 'Gemini 4 Neon', geminiFrac = 0.8, claudeFrac = 0.8, holdCandidate = false } = {}) {
-    const p = page(true);
-    p.context.location.pathname = '/c/conv-qgroup';
-    const intervals = new Map();
-    let intervalId = 0;
-    p.context.setInterval = (cb, ms) => { intervals.set(++intervalId, { cb, ms }); return intervalId; };
-    p.context.clearInterval = id => intervals.delete(id);
-    const findInterval = ms => [...intervals.values()].find(i => i.ms === ms);
-    const createElement = p.document.createElement;
-    p.document.createElement = () => Object.assign(createElement(), { style: {} });
-    let execState = { conversationId: 'conv-qgroup', status: 1 };
-    let fakeNow = 1_795_700_000_000;
-    let curModel = model;
-    let curGemini = geminiFrac;
-    let curClaude = claudeFrac;
-    const quotaCalls = [];
-    const candidateCalls = [];
-    const switchCalls = [];
-    let replyToCandidate;
-    let env;
-    const options = { enabled: true, multiAccount: true, autoSwitchAccount: true, autoSwitchQuotaGroup };
-    const cand = { id: 'acct-b', email: 'bob@example.com', name: 'Bob', hasCredential: true, disabled: false, groups: [] };
-    const accounts = { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'alice@example.com', hasCredential: true }, cand] };
-    p.context.Date = class extends Date {
-      static now() { return fakeNow; }
-    };
-    p.context.__agyNativeAdapter.installPage = () => true;
-    p.context.__agyPanels = value => { env = value; return { Page: () => null, dispose() {} }; };
-    p.context.__agyNativeAdapter.executionState = () => execState;
-    p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alice@example.com', name: 'Alice', model: curModel });
-    p.context.__agyNativeAdapter.service = () => ({
-      retrieveUserQuotaSummary: opts => {
-        quotaCalls.push({ ...opts });
-        return Promise.resolve({
-          response: {
-            groups: [
-              { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: curGemini, resetTimeMs: fakeNow + 3600_000 }] },
-              ...(curClaude === null ? [] : [{ displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: curClaude, resetTimeMs: fakeNow + 3600_000 }] }])
-            ]
-          }
-        });
-      }
-    });
-    p.context.__agyPowertoolsHost = raw => {
-      const req = JSON.parse(raw);
-      queueMicrotask(() => {
-        if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, options);
-        else if (req.method === 'settings.set') p.context.__agyPowertoolsReceive(req.id, Object.assign(options, req.settings));
-        else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-qgroup', turns: [], requests: [] });
-        else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') p.context.__agyPowertoolsReceive(req.id, accounts);
-        else if (req.method === 'accounts.autoSwitchCandidate') {
-          candidateCalls.push({ depletedGroupKey: req.depletedGroupKey, activeModel: req.activeModel, autoSwitchQuotaGroup: req.autoSwitchQuotaGroup });
-          const reply = () => p.context.__agyPowertoolsReceive(req.id, { candidate: cand, candidates: [cand], cooldownRemainingMs: 0 });
-          if (holdCandidate) replyToCandidate = reply;
-          else reply();
-        } else if (req.method === 'accounts.switch') {
-          switchCalls.push(req);
-          p.context.__agyPowertoolsReceive(req.id, { ok: true, relaunching: true });
-        } else {
-          p.context.__agyPowertoolsReceive(req.id, { ok: true });
-        }
-      });
-    };
-    p.context.__agyInitialSettings = options;
-    vm.runInContext(source, p.context);
-    t.after(() => p.context.__agyPowertools.dispose());
-    const flush = async () => {
-      await new Promise(resolve => setImmediate(resolve));
-      await new Promise(resolve => setImmediate(resolve));
-    };
-    await flush();
-    const tick = async (ms = 0, running = false) => {
-      fakeNow += ms;
-      execState = { conversationId: 'conv-qgroup', status: running ? 2 : 1, notFullyIdle: false };
-      findInterval(2000).cb();
-      await flush();
-    };
-    return {
-      quotaCalls,
-      candidateCalls,
-      switchCalls,
-      tick,
-      banner: () => p.nodes.find(node => node.dataset.testid === 'agy-autoswitch-banner' && node.isConnected),
-      countdownTick: () => findInterval(1000)?.cb(),
-      countdownRunning: () => Boolean(findInterval(1000)),
-      refreshQuotas: () => env.refreshAccountQuotas(),
-      setMode: mode => env.change({ autoSwitchQuotaGroup: mode }),
-      async releaseCandidate() {
-        replyToCandidate();
-        await flush();
-      },
-      flush,
-      setModel: m => { curModel = m; },
-      setQuotas: ({ gemini, claude }) => {
-        if (gemini !== undefined) curGemini = gemini;
-        if (claude !== undefined) curClaude = claude;
-      }
-    };
-  }
-
-  // 1. Default 'any': depleted Claude triggers auto-switch even when active model is Gemini
-  const anyH = await createHarness({ autoSwitchQuotaGroup: 'any', model: 'Gemini 4 Neon', geminiFrac: 0.9, claudeFrac: 0 });
-  assert.equal(anyH.candidateCalls.length, 1);
-  assert.deepEqual(anyH.candidateCalls[0], {
-    depletedGroupKey: 'claude',
-    activeModel: 'Gemini 4 Neon',
-    autoSwitchQuotaGroup: 'any'
-  });
-
-  // 2. 'gemini': low/depleted Claude (3p) NEVER triggers 5% forced verification OR auto-switch;
-  //    depleted Gemini DOES trigger verification & switches with activeModel: '' even when UI model is Claude!
-  const gemH = await createHarness({ autoSwitchQuotaGroup: 'gemini', model: 'Claude Opus 5.5', geminiFrac: 0.85, claudeFrac: 0.03 });
-  assert.equal(gemH.candidateCalls.length, 0);
-  await gemH.tick(1000, true);
-  await gemH.tick(1000, false);
-  assert.equal(gemH.quotaCalls.some(c => c.forceRefresh === true), false, 'gemini mode must not force-verify when only Claude is <= 5%');
-  gemH.setQuotas({ gemini: 0.85, claude: 0 });
-  await gemH.tick(65_000, false);
-  assert.equal(gemH.candidateCalls.length, 0, 'gemini mode must ignore depleted Claude group');
-  gemH.setQuotas({ gemini: 0.04, claude: 0 });
-  await gemH.tick(65_000, false);
-  await gemH.tick(1000, true);
-  gemH.setQuotas({ gemini: 0, claude: 0.9 });
-  await gemH.tick(1000, false);
-  assert.equal(gemH.quotaCalls.some(c => c.forceRefresh === true), true, 'gemini mode must force-verify when Gemini is <= 5%');
-  assert.equal(gemH.candidateCalls.length, 1);
-  assert.deepEqual(gemH.candidateCalls[0], {
-    depletedGroupKey: 'gemini',
-    activeModel: '',
-    autoSwitchQuotaGroup: 'gemini'
-  });
-
-  // 3. 'claude': low/depleted Gemini NEVER triggers 5% forced verification OR auto-switch;
-  //    depleted Claude DOES trigger verification & switches with activeModel: '' even when UI model is Gemini!
-  const claudeH = await createHarness({ autoSwitchQuotaGroup: 'claude', model: 'Gemini 4 Neon', geminiFrac: 0.02, claudeFrac: 0.85 });
-  assert.equal(claudeH.candidateCalls.length, 0);
-  await claudeH.tick(1000, true);
-  await claudeH.tick(1000, false);
-  assert.equal(claudeH.quotaCalls.some(c => c.forceRefresh === true), false, 'claude mode must not force-verify when only Gemini is <= 5%');
-  claudeH.setQuotas({ gemini: 0, claude: 0.85 });
-  await claudeH.tick(65_000, false);
-  assert.equal(claudeH.candidateCalls.length, 0, 'claude mode must ignore depleted Gemini group');
-  claudeH.setQuotas({ gemini: 0.9, claude: 0.03 });
-  await claudeH.tick(65_000, false);
-  await claudeH.tick(1000, true);
-  claudeH.setQuotas({ gemini: 0.9, claude: 0 });
-  await claudeH.tick(1000, false);
-  assert.equal(claudeH.quotaCalls.some(c => c.forceRefresh === true), true, 'claude mode must force-verify when Claude is <= 5%');
-  assert.equal(claudeH.candidateCalls.length, 1);
-  assert.deepEqual(claudeH.candidateCalls[0], {
-    depletedGroupKey: 'claude',
-    activeModel: '',
-    autoSwitchQuotaGroup: 'claude'
-  });
-
-  // 4. 'active': triggers verification & switch ONLY when the currently selected model's group depletes
-  const actH = await createHarness({ autoSwitchQuotaGroup: 'active', model: 'Gemini 4 Neon', geminiFrac: 0.85, claudeFrac: 0 });
-  assert.equal(actH.candidateCalls.length, 0, 'active mode on Gemini must ignore depleted Claude');
-  await actH.tick(1000, true);
-  await actH.tick(1000, false);
-  assert.equal(actH.quotaCalls.some(c => c.forceRefresh === true), false, 'active mode on Gemini must not force-verify when only Claude is depleted');
-  actH.setModel('Claude Opus 5.5');
-  await actH.tick(1000, true);
-  await actH.tick(1000, false);
-  assert.equal(actH.quotaCalls.some(c => c.forceRefresh === true), true, 'active mode on Claude must force-verify when Claude is depleted');
-  assert.equal(actH.candidateCalls.length, 1);
-  assert.deepEqual(actH.candidateCalls[0], {
-    depletedGroupKey: 'claude',
-    activeModel: 'Claude Opus 5.5',
-    autoSwitchQuotaGroup: 'active'
-  });
-
-  await t.test('opposite depleted groups cannot bounce accounts with Gemini selected', async () => {
-    const model = 'Orchestrator (Gemini 4 Neon High)';
-    const accountA = await createHarness({ autoSwitchQuotaGroup: 'active', model, geminiFrac: 0, claudeFrac: 0.8 });
-    const accountB = await createHarness({ autoSwitchQuotaGroup: 'active', model, geminiFrac: 0.8, claudeFrac: 0 });
-    assert.deepEqual(accountA.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: model, autoSwitchQuotaGroup: 'active' }]);
-    assert.deepEqual(accountB.candidateCalls, []);
-  });
-
-  await t.test('active mode uses a single quota group when no model is selected', async () => {
-    const quota = await createHarness({ autoSwitchQuotaGroup: 'active', model: '', geminiFrac: 0, claudeFrac: null });
-    assert.deepEqual(quota.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: '', autoSwitchQuotaGroup: 'active' }]);
-    assert.ok(quota.banner());
-    for (let i = 0; i < 6; i++) quota.countdownTick();
-    await quota.flush();
-    assert.deepEqual(quota.switchCalls.map(call => [call.accountId, call.relaunch]), [['acct-b', true]]);
-
-    const multipleGroups = await createHarness({ autoSwitchQuotaGroup: 'active', model: '', geminiFrac: 0 });
-    assert.deepEqual(multipleGroups.candidateCalls, []);
-  });
-
-  await t.test('a model change while the candidate request is in flight prevents the banner', async () => {
-    const quota = await createHarness({ autoSwitchQuotaGroup: 'active', geminiFrac: 0, claudeFrac: 0, holdCandidate: true });
-    assert.equal(quota.candidateCalls.length, 1);
-    quota.setModel('Claude Opus 5.5');
-    await quota.releaseCandidate();
-    assert.equal(quota.banner(), undefined);
-    assert.equal(quota.countdownRunning(), false);
-    assert.deepEqual(quota.switchCalls, []);
-  });
-
-  for (const [label, invalidate] of [
-    ['the model changes', quota => quota.setModel('Claude Opus 5.5')],
-    ['quota recovers', async quota => {
-      quota.setQuotas({ gemini: 0.8 });
-      await quota.refreshQuotas();
-    }],
-    ['the configured group changes', quota => quota.setMode('claude')]
-  ]) {
-    await t.test(`the countdown cancels without switching when ${label}`, async () => {
-      const quota = await createHarness({ autoSwitchQuotaGroup: 'active', geminiFrac: 0, claudeFrac: 0 });
-      assert.ok(quota.banner());
-      quota.countdownTick();
-      await invalidate(quota);
-      for (let i = 0; i < 5; i++) quota.countdownTick();
-      await quota.flush();
-      assert.equal(quota.banner(), undefined);
-      assert.equal(quota.countdownRunning(), false);
-      assert.deepEqual(quota.switchCalls, []);
-    });
-  }
 });
 
 test('SessionStatsDetails excludes aux compaction requests from sparkline, aligns window avg, and formats sub-second TTFT', async () => {
@@ -12789,94 +11110,6 @@ test('Issue #289: ComposerHalo working beam lights up for main turns and real su
 });
 
 
-test('PR #296: refreshAccountQuotas targets capabilities.email when activeId lags and preserves credentialMismatch across local refreshes and edits', async () => {
-  const p = page(true);
-  let capturedEnv = null;
-  let currentEmail = 'beta@example.com';
-  let reportMismatch = true;
-  const calls = [];
-  const baseAccounts = {
-    activeId: 'acct-a',
-    vaultSupported: true,
-    accounts: [
-      { id: 'acct-a', email: 'alpha@example.com', name: 'Alpha', hasCredential: true },
-      { id: 'acct-b', email: 'beta@example.com', name: 'Beta', hasCredential: true }
-    ]
-  };
-  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.capabilities = () => ({
-    email: currentEmail,
-    name: currentEmail.split('@')[0],
-    plan: 'Google AI Ultra',
-    planId: 'g1-ultra-tier'
-  });
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: {
-        groups: [{
-          displayName: 'Gemini Models',
-          buckets: [{ bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.72 }, resetTime: null }]
-        }]
-      }
-    })
-  });
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
-  };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' });
-      } else if (req.method === 'accounts.list' || req.method === 'accounts.refreshLocalQuotas' || req.method === 'accounts.rename' || req.method === 'accounts.setDisabled' || req.method === 'accounts.reorder' || req.method === 'accounts.remove') {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, ...baseAccounts });
-      } else if (req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive(req.id, reportMismatch
-          ? { ...baseAccounts, credentialMismatch: { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' } }
-          : { ...baseAccounts, activeId: 'acct-b' });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true, estimates: [] });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(capturedEnv);
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-
-  // Refreshing 'acct-b' when capabilities().email matches beta must execute active sync and global local quota refresh
-  const syncBefore = calls.filter(c => c.method === 'accounts.syncActive').length;
-  const mismatchRefresh = await capturedEnv.refreshAccountQuotas('acct-b');
-  assert.equal(mismatchRefresh.ok, false);
-  assert.equal(calls.filter(c => c.method === 'accounts.syncActive').length, syncBefore + 1);
-  assert.equal(calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1).accountId, '');
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-
-  // Metadata edits and inactive local refreshes must NOT clear credentialMismatch
-  await capturedEnv.renameAccount('acct-a', 'Work');
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-  await capturedEnv.setAccountDisabled('acct-a', true);
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-  await capturedEnv.reorderAccounts(['acct-b', 'acct-a']);
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-  await capturedEnv.refreshAccountQuotas('acct-a');
-  assert.equal(calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1).accountId, 'acct-a');
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-  await capturedEnv.removeAccount('acct-a');
-  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
-
-  // Clean active sync clears credentialMismatch
-  reportMismatch = false;
-  await capturedEnv.refreshAccountQuotas('acct-b');
-  assert.equal(p.context.__agyPowertools.accounts.credentialMismatch, undefined);
-
-  p.context.__agyPowertools.dispose();
-});
-
 test('PR #236: Linux viewport guard clamps overflowing X11 bounds and Base UI viewport metrics while ignoring zoom-out and non-Linux', () => {
   const createViewportPage = (platform, initialMetrics) => {
     const p = page(true);
@@ -13047,127 +11280,6 @@ test('PR #236: Linux viewport guard clamps overflowing X11 bounds and Base UI vi
     assert.equal(nonLinux.p.context.visualViewport.height, 1000);
     nonLinux.p.context.__agyPowertools.dispose();
   }
-});
-
-test('PR #300: live quota stays scoped to window identity across pending RPCs, retries cold-start without 60s blackout, and keeps mismatch scoped', async t => {
-  const p = page(true);
-  const options = { enabled: true, multiAccount: true, composerQuota: true, autoSwitchAccount: true };
-  const accounts = {
-    activeId: 'a',
-    accounts: [
-      { id: 'a', email: 'a@example.com' },
-      { id: 'b', email: 'b@example.com' }
-    ]
-  };
-  const calls = [];
-  let email = '', env, pendingQuota, pendingSync;
-  const quota = { response: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0 }] }] } };
-  const settle = () => new Promise(resolve => setImmediate(resolve));
-  p.context.__agyInitialSettings = options;
-  p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
-  p.context.__agyNativeAdapter.capabilities = () => ({ email });
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: () => new Promise(resolve => { pendingQuota = () => resolve(quota); })
-  });
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    calls.push(req);
-    const reply = data => p.context.__agyPowertoolsReceive(req.id, data);
-    if (req.method === 'accounts.syncActive') { pendingSync = reply; return; }
-    queueMicrotask(() => reply(req.method.startsWith('settings.') ? options :
-      req.method.startsWith('accounts.') ? accounts : {}));
-  };
-  vm.runInContext(source, p.context);
-  t.after(() => p.context.__agyPowertools.dispose());
-  await settle();
-
-  // Cold-start with empty capabilities().email must NOT advance lastAccountAt or cause 60s blackout
-  pendingQuota();
-  await settle();
-  assert.equal(env.account(), null);
-  email = 'a@example.com';
-  await env.refreshState();
-  await settle();
-  assert.ok(pendingQuota, 'cold-start empty email must retry immediately once capabilities().email hydrates');
-
-  pendingQuota();
-  await settle();
-  assert.equal(env.account(), null, 'quota must wait for credential verification');
-  pendingSync({ ...accounts, canRecordQuota: true, confirmedQuotaEmail: email });
-  await settle();
-  assert.equal(env.account().groups.length, 1);
-
-  const count = method => calls.filter(req => req.method === method).length;
-  const observations = count('quota.observe'), candidates = count('accounts.autoSwitchCandidate');
-  const refresh = env.refreshAccountQuotas();
-  await settle();
-  const syncs = count('accounts.syncActive');
-  email = 'b@example.com';
-  assert.equal(env.account(), null, 'cached quota from A is immediately hidden from B');
-  assert.equal(env.accountFetchedAt(), null);
-  assert.equal(env.estimates().length, 0);
-  pendingQuota();
-  await refresh;
-  assert.equal(count('accounts.syncActive'), syncs, 'an A response cannot be saved in B slot');
-
-  const mismatched = env.refreshAccountQuotas();
-  await settle();
-  pendingQuota();
-  await settle();
-  pendingSync({ ...accounts, canRecordQuota: false, credentialMismatch: { uiEmail: email, credentialEmail: 'a@example.com' } });
-  assert.ok((await mismatched).credentialMismatch);
-  assert.equal(env.accounts().credentialMismatch.uiEmail, email, 'quota refresh must preserve mismatch');
-  email = 'a@example.com';
-  assert.equal(env.accounts().credentialMismatch, undefined, 'warning for B must not follow window back to A');
-  email = 'b@example.com';
-  assert.equal(env.account(), null);
-  assert.equal(count('quota.observe'), observations);
-  assert.equal(count('accounts.autoSwitchCandidate'), candidates);
-});
-
-
-test('auth route discovers a saved previous account without initiating a switch', async () => {
-  const p = page(true);
-  const requests = [];
-  const account = { id: 'previous', email: 'previous@example.com' };
-  let mounted, panelsEnv;
-  let email = '';
-  p.context.location.pathname = '/onboarding';
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.__agyNativeAdapter.capabilities = () => ({ email });
-  p.context.React.createElement = (type, props, ...children) => ({ type, props, children });
-  p.context.ReactDOM.createRoot = mount => ({ render(tree) {
-    if (mount.dataset.agyPowertoolsRoot === 'previous-account') mounted = tree;
-  }, unmount() { if (mount.dataset.agyPowertoolsRoot === 'previous-account') mounted = null; } });
-  const Recovery = () => null;
-  p.context.__agyPanels = value => {
-    panelsEnv = value;
-    return { Page: () => null, PreviousAccountRecovery: Recovery, dispose() {} };
-  };
-  p.document.body.insertBefore = child => { child.isConnected = true; child.nextSibling = null; };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    requests.push(req.method);
-    const result = req.method === 'accounts.previousWorking' ? { account }
-      : req.method === 'accounts.restorePrevious' ? { ok: true } : p.context.__agyInitialSettings;
-    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, result));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(mounted?.type, Recovery);
-  assert.equal(mounted.props.account.id, account.id);
-  assert.equal(requests.filter(method => method === 'accounts.previousWorking').length, 1);
-  assert.equal(requests.some(method => ['accounts.switch', 'accounts.restorePrevious'].includes(method)), false);
-  await panelsEnv.switchAccount(account.id, { restorePrevious: true });
-  assert.equal(requests.filter(method => method === 'accounts.restorePrevious').length, 1);
-  assert.equal(requests.includes('accounts.switch'), false);
-  email = account.email;
-  await panelsEnv.change({ language: 'en' });
-  assert.equal(mounted, null);
-  p.context.__agyPowertools.dispose();
 });
 
 test('Issue #390: keepTurnOutline attaches native-only hover tips when Antigravity disables navigator triggers (.invisible / data-fits=false) and clears them when native recovers', async () => {
@@ -14105,21 +12217,6 @@ test('Issue #427: reveal prefers electronNative.revealInFilePicker on local wind
   assert.equal(hostCalls.filter(c => c.method === 'file.reveal').length, hostRevealsBeforeMissing + 1);
   delete p.context.sshRemote;
 
-  // 5. Windows direct launcher reveal prefers file.revealUri -> revealInFilePicker, falls back to launcher.windowsDirectReveal on error
-  await env.refreshWindowsDirectLauncher();
-  await flush();
-  const winRevealRes = await env.revealWindowsDirectLauncher();
-  assert.equal(winRevealRes.ok, true);
-  assert.equal(winRevealRes.revealed, true);
-  assert.equal(nativeReveals[nativeReveals.length - 1], 'file:///C:/Desktop/Antigravity.lnk');
-  assert.equal(hostCalls.some(c => c.method === 'launcher.windowsDirectReveal'), false);
-
-  revealImpl = async () => { throw new Error('picker error'); };
-  const winFallbackRes = await env.revealWindowsDirectLauncher();
-  assert.equal(winFallbackRes.ok, true);
-  assert.equal(hostCalls.some(c => c.method === 'launcher.windowsDirectReveal'), true);
-  revealImpl = async uri => { nativeReveals.push(uri); };
-
   // 6. Office preview receives revealFile wired to revealLocalUriViaNative
   assert.equal(typeof officeCtx?.revealFile, 'function');
   await officeCtx.revealFile('file:///C:/Work/report.xlsx');
@@ -14149,264 +12246,6 @@ test('Issue #427: reveal prefers electronNative.revealInFilePicker on local wind
   await flush();
   assert.equal(windowOpens.length, 1);
   assert.equal(windowOpens[0].url, 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.99.0');
-
-  p.context.__agyPowertools.dispose();
-});
-
-test('PR #433 polish: defaults include accountPrivacyMode & externalAllowModelOverride, localStorage writes post-RPC only, and banners/toasts mask raw email/alias', async () => {
-  const flush = async () => {
-    await new Promise(r => setImmediate(r));
-    await new Promise(r => setImmediate(r));
-  };
-  const p = page(true);
-  const storage = new Map();
-  const storageWrites = [];
-  const toasts = [];
-  let env = null;
-  let setFailMode = 'none';
-  let currentSettings = { enabled: true, multiAccount: true, autoSwitchAccount: true, accountPrivacyMode: false, language: 'en' };
-  const makeEl = () => {
-    const listeners = new Map();
-    const el = {
-      dataset: {},
-      children: [],
-      style: {},
-      isConnected: true,
-      textContent: '',
-      append(...items) {
-        for (const item of items) {
-          if (item && typeof item === 'object') { item.isConnected = true; this.children.push(item); }
-        }
-      },
-      setAttribute() {},
-      removeAttribute() {},
-      addEventListener(type, fn) { listeners.set(type, fn); },
-      removeEventListener() {},
-      contains: () => false,
-      remove() { this.isConnected = false; }
-    };
-    return el;
-  };
-  p.document.createElement = () => makeEl();
-  p.document.body = makeEl();
-  p.document.head = makeEl();
-  const sidebarNav2 = {
-    isConnected: true,
-    insertBefore(node) { node.isConnected = true; }
-  };
-  p.document.querySelector = sel => (sel === '[data-testid="sidebar-navigation-items"]' ? sidebarNav2 : null);
-  p.context.um = () => payload => { toasts.push(payload); };
-  p.context.React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-    useEffect: fn => { try { fn(); } catch {} }
-  };
-  p.context.ReactDOM = {
-    createRoot: () => ({
-      render(tree) {
-        if (tree && typeof tree.type === 'function') {
-          try { tree.type({ ...(tree.props || {}), children: tree.children }); } catch {}
-        }
-      },
-      unmount() {}
-    })
-  };
-  p.context.localStorage = {
-    getItem: key => (storage.has(key) ? storage.get(key) : null),
-    setItem: (key, value) => { storageWrites.push([key, value]); storage.set(key, String(value)); }
-  };
-  const intervals = [];
-  p.context.setInterval = (cb, ms) => { intervals.push({ cb, ms }); return intervals.length; };
-  p.context.clearInterval = () => {};
-  let capEmail = 'owner.secret@example.com';
-  p.context.__agyNativeAdapter = {
-    wrap: el => el,
-    installPage: () => true,
-    capabilities: () => ({ email: capEmail, name: 'Secret Owner', model: 'Claude Sonnet' }),
-    startAccountLogin: async () => { capEmail = 'newbie.secret@example.com'; },
-    executionState: () => ({ conversationId: 'conv-priv', status: 1, notFullyIdle: false }),
-    service: () => ({
-      retrieveUserQuotaSummary: async () => ({
-        response: {
-          groups: [
-            { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: Date.now() + 3600_000 }] },
-            { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0, resetTimeMs: Date.now() + 3600_000 }] }
-          ]
-        }
-      })
-    }),
-    dispose() {}
-  };
-  p.context.__agyPanels = e => {
-    env = e;
-    return {
-      Page: () => null,
-      Sidebar: () => null,
-      notify: payload => { toasts.push(payload); },
-      dispose() {}
-    };
-  };
-  p.context.__agyInitialSettings = { ...currentSettings };
-  let switchReplyMode = 'manual';
-  let pendingSwitchSync = false;
-  const mockAccountsList = [
-    { id: 'a1', email: 'owner.secret@example.com', name: 'Secret Owner', hasCredential: true },
-    { id: 'a2', alias: 'Secret VIP Alias', name: 'Alice Hidden', email: 'alice.secret@example.com', hasCredential: true },
-    { id: 'a3', alias: 'Backup Alias', name: 'Bob Hidden', email: 'bob.hidden@corp.io', hasCredential: true }
-  ];
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive?.(req.id, { ...currentSettings });
-      } else if (req.method === 'settings.set') {
-        if (setFailMode === 'reject') {
-          p.context.__agyPowertoolsReceive?.(req.id, { error: 'disk full' });
-        } else if (setFailMode === 'ok-false') {
-          p.context.__agyPowertoolsReceive?.(req.id, { ok: false, error: 'validation failed' });
-        } else {
-          currentSettings = { ...currentSettings, ...(req.settings || {}) };
-          p.context.__agyPowertoolsReceive?.(req.id, { ...currentSettings });
-        }
-      } else if (req.method === 'accounts.autoSwitchCandidate') {
-        p.context.__agyPowertoolsReceive?.(req.id, {
-          candidate: mockAccountsList[1],
-          candidates: [mockAccountsList[1], mockAccountsList[2]],
-          cooldownRemainingMs: 0
-        });
-      } else if (req.method === 'accounts.switch') {
-        p.context.__agyPowertoolsReceive?.(req.id, switchReplyMode === 'relaunch'
-          ? {
-              ok: true,
-              relaunching: true,
-              manualRestartRequired: false,
-              accounts: mockAccountsList,
-              account: { id: 'a2', name: 'Alice Hidden', email: 'alice.secret@example.com' }
-            }
-          : {
-              ok: true,
-              relaunching: false,
-              manualRestartRequired: true,
-              accounts: mockAccountsList,
-              account: { id: 'a2', name: 'Alice Hidden', email: 'alice.secret@example.com' }
-            });
-      } else if (req.method === 'accounts.list') {
-        p.context.__agyPowertoolsReceive?.(req.id, {
-          activeId: 'a1',
-          accounts: mockAccountsList,
-          switchPending: pendingSwitchSync
-        });
-      } else if (req.method === 'accounts.prepareAdd') {
-        p.context.__agyPowertoolsReceive?.(req.id, { prevCredHash: 'h1', prevRefreshHash: 'r1' });
-      } else if (req.method === 'accounts.completeAdd') {
-        p.context.__agyPowertoolsReceive?.(req.id, {
-          ok: true,
-          relaunching: false,
-          manualRestartRequired: true,
-          accounts: mockAccountsList,
-          account: { id: 'a4', name: 'Newbie RealName', email: 'newbie.secret@example.com' }
-        });
-      } else if (req.method === 'accounts.syncActive') {
-        p.context.__agyPowertoolsReceive?.(req.id, {
-          activeId: 'a1',
-          accounts: mockAccountsList,
-          switchPending: false,
-          canRecordQuota: true,
-          confirmedQuotaEmail: 'confirmed.secret@example.com'
-        });
-      } else {
-        p.context.__agyPowertoolsReceive?.(req.id, { ok: true, accounts: mockAccountsList });
-      }
-    });
-  };
-  vm.runInContext(source, p.context);
-  await flush();
-
-  // 1. Defaults include accountPrivacyMode and externalAllowModelOverride
-  assert.equal(env.defaults.accountPrivacyMode, false);
-  assert.equal(env.defaults.externalAllowModelOverride, false);
-
-  // 2. Failed settings.set must NOT write agy-powertools-account-privacy to localStorage
-  storageWrites.length = 0;
-  setFailMode = 'reject';
-  await env.change({ accountPrivacyMode: true });
-  assert.equal(storageWrites.filter(([k]) => k === 'agy-powertools-account-privacy').length, 0);
-  assert.equal(env.options().accountPrivacyMode, false);
-
-  setFailMode = 'ok-false';
-  await env.change({ accountPrivacyMode: true });
-  assert.equal(storageWrites.filter(([k]) => k === 'agy-powertools-account-privacy').length, 0);
-  assert.equal(env.options().accountPrivacyMode, false);
-
-  // 3. Successful settings.set writes agy-powertools-account-privacy once post-RPC
-  setFailMode = 'none';
-  await env.change({ accountPrivacyMode: true });
-  assert.equal(env.options().accountPrivacyMode, true);
-  assert.deepEqual(storageWrites.filter(([k]) => k === 'agy-powertools-account-privacy'), [['agy-powertools-account-privacy', '1']]);
-
-  // 4. Auto-switch banner masks raw email and hides raw alias/name in banner text & target picker
-  await env.refreshAccountQuotas();
-  await flush();
-  const collectText = node => {
-    if (!node || typeof node !== 'object') return '';
-    return [node.textContent || '', ...(node.children || []).map(collectText)].join(' ');
-  };
-  const banner = p.document.body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
-  assert.ok(banner, 'auto-switch banner should mount');
-  const bannerText = collectText(banner);
-  assert.ok(bannerText.includes('al***@example.com'), `expected masked email in banner: ${bannerText}`);
-  assert.ok(bannerText.includes('bo***@corp.io'), `expected second masked email in banner: ${bannerText}`);
-  assert.equal(bannerText.includes('alice.secret@example.com'), false, 'raw email must not leak in auto-switch banner');
-  assert.equal(bannerText.includes('bob.hidden@corp.io'), false, 'second raw email must not leak in auto-switch banner');
-  assert.equal(bannerText.includes('Secret VIP Alias'), false, 'raw alias must not leak in auto-switch banner');
-  assert.equal(bannerText.includes('Backup Alias'), false, 'second raw alias must not leak in auto-switch banner');
-  assert.equal(bannerText.includes('Alice Hidden'), false, 'raw name must not leak in auto-switch banner');
-
-  // 5. switchAccount (manual + relaunch), checkPendingAccountSwitch, and startAddAccount toasts mask raw email/name
-  toasts.length = 0;
-  switchReplyMode = 'manual';
-  await env.switchAccount('a2');
-  await flush();
-  const switchToast = toasts.find(t => t.tag === 'agy-account-switch');
-  assert.ok(switchToast, 'manual restart switch toast should fire');
-  assert.ok(switchToast.message.includes('al***@example.com'), `expected masked email in switch toast: ${switchToast.message}`);
-  assert.equal(switchToast.message.includes('alice.secret@example.com'), false);
-  assert.equal(switchToast.message.includes('Alice Hidden'), false);
-
-  toasts.length = 0;
-  await env.startAddAccount();
-  await flush();
-  const addToast = toasts.find(t => t.tag === 'agy-account-add');
-  assert.ok(addToast, 'account add toast should fire');
-  assert.ok(addToast.message.includes('ne***@example.com'), `expected masked email in add toast: ${addToast.message}`);
-  assert.equal(addToast.message.includes('newbie.secret@example.com'), false);
-  assert.equal(addToast.message.includes('Newbie RealName'), false);
-
-  // Confirm switch-confirmed toast masks confirmedQuotaEmail
-  toasts.length = 0;
-  pendingSwitchSync = true;
-  await env.loadAccounts();
-  await flush();
-  for (const it of intervals) {
-    if (it.ms === 2000 || it.ms === 4000 || it.ms === 3000) it.cb();
-  }
-  await flush();
-  const confirmedToast = toasts.find(t => t.tag === 'agy-account-switch-confirmed');
-  assert.ok(confirmedToast, 'switch-confirmed toast should fire');
-  assert.ok(confirmedToast.message.includes('co***@example.com'), `expected masked email in confirmed toast: ${confirmedToast.message}`);
-  assert.equal(confirmedToast.message.includes('confirmed.secret@example.com'), false);
-
-  // Relaunching switch toast (notifySwitchRestarting) also masks raw email
-  pendingSwitchSync = false;
-  await env.loadAccounts();
-  await flush();
-  toasts.length = 0;
-  switchReplyMode = 'relaunch';
-  await env.switchAccount('a2');
-  await flush();
-  const relaunchToast = toasts.find(t => t.tag === 'agy-account-switch');
-  assert.ok(relaunchToast, 'relaunch switch toast should fire');
-  assert.ok(relaunchToast.message.includes('al***@example.com'), `expected masked email in relaunch toast: ${relaunchToast.message}`);
-  assert.equal(relaunchToast.message.includes('alice.secret@example.com'), false);
 
   p.context.__agyPowertools.dispose();
 });

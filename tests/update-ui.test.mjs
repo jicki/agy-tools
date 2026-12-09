@@ -1003,8 +1003,6 @@ test('floating banners and onboarding overlays opt out of Electron window drag r
   // 1. Shared CSS and update banner inline style must declare -webkit-app-region:no-drag and app-region:no-drag
   const styleText = h.head.children.map(el => el.textContent || '').join('\n');
   assert.match(styleText, /\[data-testid="agy-update-prompt-banner"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
-  assert.match(styleText, /\[data-testid="agy-proxy-prompt-banner"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
-  assert.match(styleText, /\[data-testid="agy-auth-screen-recovery"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
 
   await h.env().checkForUpdateNotice({ force: true });
   await tick();
@@ -1055,57 +1053,5 @@ test('floating banners and onboarding overlays opt out of Electron window drag r
   assert.deepEqual(h.navigated.map(entry => ({ ...entry })), [{ to: '/powertools' }]);
   assert.equal(h.activeBanner(), null, 'banner hides when navigating to /powertools after sign-in');
 
-  // 6. Proxy banner on /onboarding also opts out of Electron drag region
-  h.ctx.location.pathname = '/onboarding';
-  proxyReply = { mismatch: true, reason: 'not-applied', configuredDisplayUrl: 'http://127.0.0.1:7890' };
-  await h.env().loadProxyStatus();
-  await tick();
-  const proxyBanner = h.activeProxyBanner();
-  assert.ok(proxyBanner, 'proxy banner should render on /onboarding');
-  const proxyStyle = proxyBanner.getAttribute('style') || '';
-  assert.match(proxyStyle, /-webkit-app-region:\s*no-drag/i, 'proxy banner must opt out of Electron drag region');
-  assert.match(proxyStyle, /(?:^|;)app-region:\s*no-drag/i, 'proxy banner must declare standard app-region:no-drag');
-
   h.ctx.__agyPowertools.dispose();
-});
-
-test('PreviousAccountRecovery and ModalFrame backdrop opt out of Electron window drag region on /onboarding', () => {
-  const styles = [];
-  const React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    Fragment: 'fragment',
-    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
-    useEffect() {},
-    useSyncExternalStore: (_, get) => get()
-  };
-  const context = vm.createContext({
-    React,
-    document: {
-      createElement: () => ({ dataset: {}, remove() {}, set textContent(v) { styles.push(v); } }),
-      head: { append() {} },
-      body: {}
-    },
-    URL,
-    setInterval: () => 1,
-    clearInterval() {},
-    UP: 'row', TP: 'card', VP: 'section', Uy: 'button', k0: 'disclosure', dq: 'icon'
-  });
-  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
-  const panels = context.__agyPanels({
-    version: '2.19.20',
-    project: { name: 'Agy Powertools' },
-    t: v => v,
-    options: () => ({ language: 'zh-CN' }),
-    subscribe: () => () => {},
-    revision: () => 1,
-    switchingInProgress: () => false,
-    isTurnRunning: () => false,
-    switchAccount: async () => {},
-    request: async () => ({})
-  });
-  const tree = panels.PreviousAccountRecovery({ account: { id: 'acc-1', email: 'a@example.com' } });
-  assert.equal(tree.props['data-testid'], 'agy-auth-screen-recovery');
-  assert.equal(tree.props.style.WebkitAppRegion, 'no-drag');
-  assert.equal(tree.props.style.appRegion, 'no-drag');
-  assert.match(styles.join('\n'), /\.pt-acct-modal-backdrop\{[^}]*-webkit-app-region:\s*no-drag/i);
 });

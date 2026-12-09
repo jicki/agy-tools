@@ -428,7 +428,6 @@ test('release includes locale modules, Beta AI runtime files, static Windows rel
   assert.equal(names.has('scripts/relaunch-antigravity.vbs'), false);
   assert.equal([...names].some(name => name.endsWith('.vbs')), false);
   assert.ok(names.has('scripts/launch-macos.mjs'));
-  assert.ok(names.has('scripts/launch-windows.mjs'));
   assert.ok(![...names].some(name=>/^docs\/README_/.test(name)));
 });
 

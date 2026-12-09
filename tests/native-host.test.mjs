@@ -236,10 +236,9 @@ test('SSH renderer or SSH host configuration blocks every local file RPC', async
         assert.match((await rpc(`file.${method}`)).error, /SSH/);
       }
       assert.deepEqual(await rpc('file.openWithList'), { ok: true, sshUnsupported: true, apps: [] });
-      assert.equal((await rpc('file.path', 'file:///remote/sample.png')).path, '/remote/sample.png');
+      assert.match((await rpc('file.path', 'file:///remote/sample.png')).error, /SSH/);
       const attachment = await rpc('file.attach', 'file:///remote/sample.png');
-      assert.equal(attachment.mode, 'mention');
-      assert.equal(attachment.path, '/remote/sample.png');
+      assert.match(attachment.error, /SSH/);
       assert.equal(attachment.base64, undefined);
       assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /SSH/);
     });
@@ -364,7 +363,7 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
   assert.equal(singlePriced.cacheSavingsUsd, 0);
 });
 
-test('Issue #282: session.exportMarkdown RPC validates conversationId, exports local & SSH transcripts without writing to disk', async t => {
+test('Issue #282: session.exportMarkdown RPC validates conversationId, exports local transcripts without writing to disk and rejects SSH windows', async t => {
   const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-export-md-'));
   const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
@@ -441,43 +440,14 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
   assert.ok(missing.error);
   assert.equal(missing.errorCode, 'EMPTY_CONVERSATION');
 
-  // 4. SSH remote window routes session.exportMarkdown through remoteTelemetry.exportMarkdown
-  const remoteCalls = [];
+  // 4. SSH remote windows are rejected: there is no remote telemetry bridge any more
   const sshHostState = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } }),
-    options: {
-      remoteTelemetry: {
-        resolveConnection: host => ({ host, configFile: '' }),
-        async conversationPath(host, { conversationId }) {
-          assert.equal(host.host, 'prod-box');
-          return { ok: true, path: `/home/test/brain/${conversationId}/transcript_full.jsonl` };
-        },
-        async exportMarkdown(host, params) {
-          remoteCalls.push({ host, params });
-          return { ok: true, filename: 'remote-20260503-0907.md', markdown: '# Remote\n\n## User\n\nHi\n', turnCount: 1 };
-        },
-        async close() {}
-      }
-    }
+    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } })
   });
-  const remoteRes = await sshHostState.rpc('session.exportMarkdown', undefined, {
-    conversationId: 'remote-conv-1',
-    includeTools: true,
-    includeThinking: false,
-    title: 'Remote Chat'
-  });
-  assert.equal(remoteRes.ok, true);
-  assert.equal(remoteRes.filename, 'remote-20260503-0907.md');
+  const remoteRes = await sshHostState.rpc('session.exportMarkdown', undefined, { conversationId: 'remote-conv-1' });
+  assert.equal(remoteRes.errorCode, 'SSH_UNSUPPORTED');
   const remotePath = await sshHostState.rpc('session.conversationPath', undefined, { conversationId: 'remote-conv-1' });
-  assert.equal(remotePath.path, '/home/test/brain/remote-conv-1/transcript_full.jsonl');
-  assert.equal(remoteCalls.length, 1);
-  assert.equal(remoteCalls[0].host.host, 'prod-box');
-  assert.deepEqual(remoteCalls[0].params, {
-    conversationId: 'remote-conv-1',
-    includeTools: true,
-    includeThinking: false,
-    title: 'Remote Chat'
-  });
+  assert.equal(remotePath.errorCode, 'SSH_UNSUPPORTED');
 });
 
 test('dashboard includes safety telemetry only when enabled on the local device and versions new log data', async t => {
@@ -564,57 +534,13 @@ test('dashboard includes safety telemetry only when enabled on the local device 
   settings.includeSafetyMonitor = true;
   const ssh = await startHost(t, {
     env, settings,
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } }),
-    options: { remoteTelemetry: {
-      resolveConnection: host => ({ host, configFile: '' }),
-      async dashboard() { return { requests: [], errors: [], days: [] }; },
-      async close() {}
-    } }
+    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } })
   });
   const sshDashboard = await ssh.rpc('dashboard');
-  assert.equal(sshDashboard.isRemoteSsh, true, sshDashboard.error);
-  assert.deepEqual(sshDashboard.requests, []);
+  assert.match(sshDashboard.error, /SSH/);
   assert.equal(reads.mock.callCount(), 0);
 });
 
-
-test('previous account RPC permits only explicit recovery from a signed-out auth route', async t => {
-  const account = { id: 'previous', email: 'previous@example.com' };
-  const restored = [];
-  const pending = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  t.after(() => pending.resolve({ ok: true }));
-  const location = { origin, pathname: '/c/loading' };
-  let email = '';
-  const { rpc } = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
-    evaluate: ({ expression }) => runInNewContext(expression, {
-      location, __agyNativeAdapter: { capabilities: () => ({ email }) }
-    }),
-    settings: { multiAccount: true },
-    options: { accountsStore: {
-      previousWorkingAccount: () => account,
-      restorePreviousAccount(id) { restored.push(id); started.resolve(); return pending.promise; }
-    } }
-  });
-  assert.deepEqual(await rpc('accounts.previousWorking'), { account: null });
-  assert.equal((await rpc('accounts.restorePrevious', undefined, { accountId: account.id })).ok, false);
-  location.pathname = '/onboarding';
-  email = 'active@example.com';
-  assert.deepEqual(await rpc('accounts.previousWorking'), { account: null });
-  email = '';
-  assert.deepEqual(await rpc('accounts.previousWorking'), { account });
-  assert.deepEqual(restored, []);
-  const first = rpc('accounts.restorePrevious', undefined, { accountId: account.id });
-  await Promise.race([started.promise, first.then(result => assert.fail(JSON.stringify(result)))]);
-  try {
-    assert.match((await rpc('accounts.restorePrevious', undefined, { accountId: account.id })).error, /正在切换账号/);
-  } finally {
-    pending.resolve({ ok: true });
-  }
-  assert.equal((await first).ok, true);
-  assert.deepEqual(restored, [account.id]);
-});
 
 test('sendHostReply keeps small replies inline, splits large replies on surrogate boundaries, and handles abort/errors', async () => {
   assert.equal(CDP_REPLY_CHUNK_CHARS, 4 * 1024 * 1024);
@@ -726,14 +652,8 @@ test('dashboard RPC skips retransmitting row arrays when knownDataVersion matche
   const { rpc } = await startHost(t, {
     env,
     settings: { includeCliUsage: false, includeSafetyMonitor: false },
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'version-box' } } }),
-    options: {
-      remoteTelemetry: {
-        resolveConnection: host => ({ host, configFile: '' }),
-        async dashboard() { return currentData; },
-        async close() {}
-      }
-    }
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    options: { usageSync: { mergedDashboard: () => currentData } }
   });
 
   const first = await rpc('dashboard', undefined, { force: false });
@@ -846,7 +766,7 @@ test('compactStateForRenderer strips turn tool payloads, bounds recent speed req
   assert.equal(withNullTimestamp.requestSummary.streamStallCount, 1);
 });
 
-test('startNativeIntegration compacts state RPC replies and serves turn.toolDetails on demand for local and SSH windows', async t => {
+test('startNativeIntegration compacts state RPC replies and serves turn.toolDetails on demand locally and rejects SSH windows', async t => {
   const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-turn-tools-'));
   const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
@@ -909,41 +829,11 @@ test('startNativeIntegration compacts state RPC replies and serves turn.toolDeta
   const floatStep = await rpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 1.5 });
   assert.match(floatStep.error, /无效的轮次起始索引/);
 
-  const remoteCalls = [];
-  const remoteStateCalls = [];
   const { rpc: sshRpc } = await startHost(t, {
-    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'dev-box' } } }),
-    options: {
-      remoteTelemetry: {
-        resolveConnection: host => ({ host, configFile: '' }),
-        async state(host, params) {
-          remoteStateCalls.push({ host, params });
-          return {
-            rev: 'rev-1',
-            conversationId: params.conversationId,
-            turns: [{ turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 3, status: 'complete', toolCallCount: 1, toolCalls: [], toolGroups: [] }],
-            requests: [{ id: 'ssh-r1', model: 'Gemini 4 Neon', timestampMs: 1_796_000_000_000, inputTokens: 100, cacheReadTokens: 400, outputTokens: 50, tps: 80, tpsDurationMs: 625 }],
-            errors: []
-          };
-        },
-        async turnToolDetails(host, params) {
-          remoteCalls.push({ host, params });
-          return { ok: true, conversationId: params.conversationId, stepIndexStart: params.stepIndexStart, toolCount: 2, toolGroups: [{ groupKey: 'commands', groupLabel: '命令', items: [] }] };
-        },
-        async close() {}
-      }
-    }
+    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'dev-box' } } })
   });
-  const sshState = await sshRpc('state', undefined, { conversationId: cid });
-  assert.equal(remoteStateCalls.length, 1);
-  assert.equal(remoteStateCalls[0].params.includeToolDetails, false);
-  assert.equal(sshState.turns[0].toolCallCount, 1);
-  assert.equal(Object.hasOwn(sshState.turns[0], 'toolCalls'), false);
-  assert.equal(sshState.requestSummary.totalCount, 1);
-
-  const sshDetails = await sshRpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 0 });
-  assert.equal(sshDetails.toolCount, 2);
-  assert.deepEqual(remoteCalls, [{ host: { host: 'dev-box', configFile: '' }, params: { conversationId: cid, stepIndexStart: 0 } }]);
+  assert.match((await sshRpc('state', undefined, { conversationId: cid })).error, /SSH/);
+  assert.equal((await sshRpc('turn.toolDetails', undefined, { conversationId: cid, stepIndexStart: 0 })).errorCode, 'SSH_UNSUPPORTED');
 });
 
 test('Issue #427: file.revealUri verifies local file existence and safety checks and blocks SSH or disabled menu', async t => {

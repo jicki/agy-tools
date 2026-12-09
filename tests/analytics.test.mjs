@@ -1369,7 +1369,7 @@ test('usageDashboard drains chunked DB and archive writes and preserves newer sn
     assert.equal(scan().requests.some(r => r.id === 'req-batch-81'), true);
 
     const mainSrc = readFileSync(new URL('../sidecars/inspector/main.mjs', import.meta.url), 'utf8');
-    assert.match(mainSrc, /destroyProxyPools\(\);\s*await flushPendingAnalyticsWrites\(\{ timeoutMs: 2000 \}\)/);
+    assert.match(mainSrc, /await flushPendingAnalyticsWrites\(\{ timeoutMs: 2000 \}\)/);
     assert.match(mainSrc, /serveRuntime\([\s\S]*stop:\s*stopWithFlush/);
   } finally {
     await flushPendingAnalyticsWrites({ timeoutMs: 0 });

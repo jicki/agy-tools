@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createAccountsStore } from '../lib/accounts.mjs';
 import { createCustomCssTheme, listCustomCssThemes, saveThemeCss } from '../lib/custom-css-themes.mjs';
 import { getWebdavMessages, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { createSettingsStore, DEFAULT_SETTINGS, exportSettingsPayload, NON_PORTABLE_SETTING_KEYS, WEBDAV_DEFAULTS } from '../lib/settings.mjs';
@@ -23,8 +22,12 @@ function fixture(t, { prefs = {}, accountWrite } = {}) {
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const settings = createSettingsStore(dataDir);
   settings.set({ updateChannel: 'beta', webdavEnabled: true, webdavUrl: origin, webdavUsername: 'webdav-user', ...prefs });
-  const accounts = createAccountsStore(dataDir, { vault: {} });
-  if (accountWrite) accounts.writeSyncMetadata = accountWrite;
+  // 多账号功能已移除，这里只用最小桩提供 WebDAV 账号元数据区段所需的读写接口。
+  const accountFile = join(dataDir, 'accounts.json');
+  const accounts = {
+    readSyncMetadata: () => { try { return JSON.parse(readFileSync(accountFile, 'utf8')).accounts || []; } catch { return []; } },
+    writeSyncMetadata: accountWrite || (() => {})
+  };
   const calls = [];
   const passwords = new Map();
   const failures = new Set();
@@ -127,21 +130,6 @@ test('keyring write, delete and verification failures surface with unchanged ori
   assert(calls.every(([, address]) => [origin, nextOrigin].includes(address)));
 });
 
-test('keyring adapter propagates native secret-tool errors and uses a separate service namespace', async () => {
-  const calls = [];
-  const keyring = createWebdavKeyring('unused', {
-    platform: 'linux', env: { DBUS_SESSION_BUS_ADDRESS: 'test' },
-    runSpawn(command, args) {
-      calls.push([command, ...args]);
-      return { status: 1, stderr: 'native failure' };
-    }
-  });
-  await assert.rejects(() => keyring.write(origin, 'password'), { code: 'webdavKeyring' });
-  await assert.rejects(() => keyring.delete(origin), { code: 'webdavKeyring' });
-  assert(calls.every(call => call[0] === 'secret-tool' && call.includes('agy-powertools-webdav')));
-  assert(!JSON.stringify(calls).includes('password'));
-});
-
 test('portable allowlist rejects nested values and never exports WebDAV, proxy, paths or AI keys', () => {
   const raw = { ...DEFAULT_SETTINGS, webdavUrl: origin, customFont: '/local/fonts', proxyUrl: 'http://account:private@proxy:8000', syncDir: '/private/data', apiKey: 'sk-super-secret', nested: { password: 'secret' }, updateChannel: 'beta' };
   const portable = portableSettings(raw);
@@ -158,7 +146,7 @@ test('portable allowlist rejects nested values and never exports WebDAV, proxy, 
 });
 
 test('possible leaked credentials abort snapshot upload before contacting the server', async t => {
-  const { service, dataDir, network } = fixture(t, { prefs: { webdavSyncAccountMeta: true } });
+  const { service, dataDir, network } = fixture(t);
   for (const token of ['sk-proj-abcd1234', 'AIza123456789012', 'ya29.abcdefghi', 'ghp_abcdefgh1234', 'Bearer abcdefg', '-----BEGIN OPENSSH PRIVATE KEY-----']) {
     assert.throws(() => scanWebdavText(token), { code: 'webdavSecret' });
   }
@@ -168,60 +156,7 @@ test('possible leaked credentials abort snapshot upload before contacting the se
   store(join(dataDir, 'custom-i18n.json'), { en: { Hint: 'Bearer abcd12345' } });
   await reject(service.dispatch('upload'), 'webdavSecret');
   store(join(dataDir, 'custom-i18n.json'), {});
-  store(join(dataDir, 'accounts.json'), { accounts: [{ id: 'a', email: 'a@example.com', note: 'ya29.0123456789' }] });
-  await reject(service.dispatch('upload'), 'webdavSecret');
   assert.deepEqual(network, []);
-});
-
-test('settings, CSS themes, translations and account metadata round-trip with exact mode diffs and a backup', async t => {
-  const { service, dataDir, settings, accounts, puts, preview } = fixture(t, { prefs: { webdavSyncAccountMeta: true } });
-  const accountPath = join(dataDir, 'accounts.json');
-  const dictPath = join(dataDir, 'custom-i18n.json');
-  const a = { id: 'a', email: 'A@example.com', alias: 'Label A', note: 'Note A', group: 'Team', tags: ['Group A'], avatarUrl: 'https://avatar.example/?token=private', oauth: { refreshToken: 'secret-a' } };
-  const b = { id: 'b', email: 'b@example.com', alias: 'Label B', note: '', tags: [], authBlob: 'secret-b' };
-  const c = { id: 'c', email: 'c@example.com', alias: 'Label C', oauth: { accessToken: 'local-secret-c' } };
-  store(accountPath, { activeId: 'a', accounts: [b, a] });
-  store(dictPath, { en: { Hello: 'Custom text' } });
-  saveThemeCss(dataDir, 'default', 'body { color: blue; }');
-  createCustomCssTheme(dataDir, { id: 'custom-work', name: 'Work', css: 'body { color: red; }' });
-  settings.set({ compact: false, customCssTheme: 'custom-work', proxyUrl: 'http://name:secret@proxy:7890' });
-  assert.deepEqual(await service.dispatch('upload'), { duplicate: false });
-  assert.deepEqual(await service.dispatch('upload'), { duplicate: true });
-  assert.equal(puts.size, 1);
-  const [[file, bytes]] = puts;
-  const serialized = gunzipSync(bytes).toString();
-  for (const text of ['secret-a', 'secret-b', 'name:secret', 'avatar.example', 'A@example.com', 'webdavUrl', 'oauth', 'authBlob']) assert(!serialized.includes(text), text);
-  assert.equal(JSON.parse(serialized).containsSecrets, false);
-
-  store(accountPath, { activeId: 'a', accounts: [{ ...a, alias: '', group: '', note: '', tags: [] }, c, b] });
-  store(dictPath, { en: { Hello: 'Old', Local: 'Keep when merging' } });
-  saveThemeCss(dataDir, 'default', 'body { color: green; }');
-  saveThemeCss(dataDir, 'warm-paper', 'body { margin: 0; }');
-  createCustomCssTheme(dataDir, { id: 'only-local', name: 'Local only', css: '' });
-  settings.set({ compact: true, customFont: '/machine/font', customCssTheme: 'only-local' });
-  const result = await preview(file);
-  assert.deepEqual(result.modes.merge.diff.settings, ['compact', 'customCssTheme']);
-  assert.deepEqual(result.modes.merge.diff.i18n, { en: ['Hello'] });
-  assert.deepEqual(result.modes.replace.diff.i18n, { en: ['Hello', 'Local'] });
-  assert.deepEqual(result.modes.replace.diff.css, { custom: true, themes: ['only-local'] });
-  assert.equal(result.modes.merge.diff.accounts.length, 2);
-  assert(result.modes.merge.diff.accounts.some(row => row.fields.includes('order') && row.fields.includes('group')));
-  const applied = await service.dispatch('apply', { file, previewToken: result.previewToken, mode: 'replace' });
-  assert.equal(applied.restored, true);
-  const backup = json(applied.backupPath);
-  assert.equal(backup.before.settings.compact, true);
-  assert.deepEqual(backup.before.accounts.map(row => row.alias), ['', 'Label C', 'Label B']);
-  assert(!JSON.stringify(backup).includes('name:secret'));
-  assert.equal(settings.get().compact, false);
-  assert.equal(settings.get().webdavUrl, origin);
-  assert.equal(settings.get().customFont, '/machine/font');
-  assert.equal(settings.get().customCssTheme, 'custom-work');
-  assert(!listCustomCssThemes(dataDir).some(theme => theme.id === 'only-local'));
-  assert.equal(readFileSync(join(dataDir, 'custom.css'), 'utf8'), 'body { color: blue; }');
-  assert.equal(readFileSync(listCustomCssThemes(dataDir).find(theme => theme.id === 'warm-paper').path, 'utf8'), 'body { margin: 0; }');
-  assert.deepEqual(json(dictPath), { en: { Hello: 'Custom text' } });
-  assert.deepEqual(json(accountPath), { activeId: 'a', accounts: [b, c, a] });
-  assert.deepEqual(accounts.readSyncMetadata().map(row => row.alias), ['Label B', 'Label C', 'Label A']);
 });
 
 test('preview tokens are bound to caller, file, mode, uploaded bytes and current local revision', async t => {
@@ -250,20 +185,6 @@ test('preview tokens are bound to caller, file, mode, uploaded bytes and current
   const outcomes = await Promise.allSettled([apply(fresh.previewToken), apply(fresh.previewToken)]);
   assert.equal(outcomes[0].status, 'fulfilled');
   assert.equal(outcomes[1].reason.code, 'webdavStale');
-  assert.equal(readdirSync(join(dataDir, 'webdav-backups')).length, 1);
-});
-
-test('failed late restore rolls back prior settings and CSS writes and retains the local backup', async t => {
-  const { service, dataDir, settings, accounts, publish, preview } = fixture(t, {
-    prefs: { webdavSyncAccountMeta: true }, accountWrite: () => { throw new Error('disk failure'); }
-  });
-  store(join(dataDir, 'accounts.json'), { accounts: [{ id: 'a', email: 'a@example.com', alias: 'Original' }] });
-  const [account] = accounts.readSyncMetadata();
-  const file = publish({ settings: { compact: false }, css: { custom: 'body {}', themes: [] }, accounts: [{ ...account, alias: 'Changed' }] });
-  const { previewToken } = await preview(file);
-  await reject(service.dispatch('apply', { file, previewToken, mode: 'merge' }), 'webdavLocal');
-  assert.equal(settings.get().compact, true);
-  assert.equal(existsSync(join(dataDir, 'custom.css')), false);
   assert.equal(readdirSync(join(dataDir, 'webdav-backups')).length, 1);
 });
 

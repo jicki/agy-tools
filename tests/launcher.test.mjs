@@ -18,7 +18,6 @@ import {
   resolveMacSourceApp,
   manualLaunchCommand,
   shouldPromptPostUpdate,
-  shouldAutoRelaunchProxy,
   shouldAutoRelaunchMac,
   maybeAutoRelaunchMac,
   recordDebugPortReady,
@@ -247,50 +246,15 @@ test('Windows batch editor quotes both paths and preserves the argument through 
   }
 });
 
-test('Windows .lnk shortcuts targeting Antigravity.exe are updated and restored without touching unrelated shortcuts', { skip: process.platform !== 'win32' }, () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-launcher-win-'));
-  try {
-    const home = join(root, 'home'), dataDir = join(root, 'data');
-    const desktop = join(home, 'Desktop');
-    mkdirSync(desktop, { recursive: true });
-    const fakeAgy = join(root, 'Antigravity.exe'), fakeOther = join(root, 'Other.exe');
-    writeFileSync(fakeAgy, ''); writeFileSync(fakeOther, '');
-    const agyLnk = join(desktop, 'Antigravity.lnk'), otherLnk = join(desktop, 'Other.lnk');
-    spawnSync('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      `$ws = New-Object -ComObject WScript.Shell; $s1 = $ws.CreateShortcut($env:L1); $s1.TargetPath = $env:T1; $s1.Arguments = '--wsl-distro=Ubuntu'; $s1.Save(); $s2 = $ws.CreateShortcut($env:L2); $s2.TargetPath = $env:T2; $s2.Save()`
-    ], { env: { ...process.env, L1: agyLnk, T1: fakeAgy, L2: otherLnk, T2: fakeOther }, windowsHide: true });
-
-    const configured = configureLaunchers({ home, dataDir, platform: 'win32', sandbox: true });
-    assert.deepEqual(configured.updated, [agyLnk]);
-    const readArgs = lnk => spawnSync('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command', `(New-Object -ComObject WScript.Shell).CreateShortcut($env:L).Arguments`
-    ], { env: { ...process.env, L: lnk }, encoding: 'utf8', windowsHide: true }).stdout.trim();
-    assert.equal(readArgs(agyLnk), '--wsl-distro=Ubuntu --remote-debugging-port=0');
-    assert.equal(readArgs(otherLnk), '');
-
-    const second = configureLaunchers({ home, dataDir, platform: 'win32', sandbox: true });
-    assert.deepEqual(second.updated, []);
-
-    const restored = restoreLaunchers({ home, dataDir, platform: 'win32', sandbox: true });
-    assert.deepEqual(restored.restored, [agyLnk]);
-    assert.equal(readArgs(agyLnk), '--wsl-distro=Ubuntu');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('executable discovery, post-update prompt guards, and relaunch scheduling prevent loops', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-'));
   try {
-    const appRoot = join(root, 'Programs', 'antigravity');
-    const binDir = join(appRoot, 'resources', 'bin');
-    mkdirSync(binDir, { recursive: true });
-    const exe = join(appRoot, 'Antigravity.exe'), lsExe = join(binDir, 'language_server.exe');
-    writeFileSync(exe, ''); writeFileSync(lsExe, '');
-    assert.equal(resolveAntigravityExecutable({ platform: 'win32', env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, home: root, execPath: '' }), exe);
-    assert.equal(resolveAntigravityExecutable({ platform: 'win32', env: {}, home: root, execPath: exe }), exe);
-    assert.equal(manualLaunchCommand({ platform: 'win32', env: {}, home: root, execPath: exe }), `"${exe}" --remote-debugging-port=0`);
+    const exe = join(root, 'Applications', 'Antigravity.app');
+    const lsExe = join(exe, 'Contents', 'Resources', 'app', 'resources', 'bin', 'language_server');
+    mkdirSync(join(lsExe, '..'), { recursive: true });
+    writeFileSync(lsExe, '');
+    assert.equal(resolveAntigravityExecutable({ platform: 'darwin', env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, home: root, execPath: '' }), exe);
+    assert.equal(manualLaunchCommand({ platform: 'darwin', env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, home: root, execPath: '' }), `open -n -a "${exe}" --args --remote-debugging-port=0`);
 
     const installDir = join(root, 'installed'), dataDir = join(root, 'data');
     mkdirSync(installDir, { recursive: true }); mkdirSync(dataDir, { recursive: true });
@@ -309,124 +273,22 @@ test('executable discovery, post-update prompt guards, and relaunch scheduling p
     const res = scheduleRelaunchWithDebugPort({
       dataDir,
       home: root,
-      platform: 'win32',
-      useExplorerCmd: false,
+      platform: 'darwin',
       env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000', ELECTRON_RUN_AS_NODE: '1' },
       spawnProcess(cmd, args, opts) { spawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
     assert.equal(res.scheduled, true);
-    assert.equal(res.launchMethod, 'node-worker');
-    assert.ok(res.nonce && res.ackPath && res.jobPath);
+    assert.equal(res.target, exe);
     assert.equal(spawned.length, 1);
-    assert.equal(spawned[0].opts.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(spawned[0].cmd, 'sh');
+    assert.equal(spawned[0].opts.env.ELECTRON_RUN_AS_NODE, undefined);
     assert.equal(spawned[0].opts.env.ANTIGRAVITY_LS_ADDRESS, undefined);
-    assert.equal(/powershell/i.test(spawned[0].cmd), false);
-    assert.ok(spawned[0].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(spawned[0].args[1], res.jobPath);
-    assert.ok(existsSync(res.jobPath));
-    assert.equal(existsSync(join(dataDir, 'relaunch-antigravity.ps1')), false);
-    assert.equal(existsSync(join(dataDir, 'relaunch-antigravity.lnk')), false);
-    const job = JSON.parse(readFileSync(res.jobPath, 'utf8'));
-    assert.equal(job.format, 1);
-    assert.equal(job.nonce, res.nonce);
-    assert.equal(job.target, exe);
-    assert.deepEqual(job.args, ['--remote-debugging-port=0']);
+    assert.equal(spawned[0].opts.env.AGY_RELAUNCH_TARGET, exe);
+    assert.match(spawned[0].args[1], /open -a "\$target" --args --remote-debugging-port=0/);
     assert.equal(shouldPromptPostUpdate({ dataDir, installDir, env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000' }, now: now + 1000 }).prompt, false);
     assert.equal(shouldPromptPostUpdate({ dataDir, installDir, env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:6000' }, now: now + 1000 }).reason, 'cooldown');
   } finally {
     rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('macOS account switches restore after shutdown, acknowledge only a successful launch, and block competing relaunches', t => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-switch-mac-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const appBundle = join(root, 'Antigravity.app');
-  const profile = join(root, 'profile');
-  const dataDir = join(root, 'data');
-  const pluginDir = join(root, 'plugin');
-  const agentBin = join(appBundle, 'Contents', 'Resources', 'bin');
-  for (const dir of [profile, dataDir, agentBin, join(pluginDir, 'lib')]) mkdirSync(dir, { recursive: true });
-  const lsExe = join(agentBin, 'language_server');
-  writeFileSync(lsExe, '');
-  const options = {
-    platform: 'darwin', home: root, dataDir, pluginDir,
-    env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe, AGY_SWITCH_FAILURE_REASON: 'unexpected' },
-    onboardingSync: { email: 'beta@example.test', isGcpTos: true }, profileDir: profile,
-    credentialSwitch: {
-      accountId: 'acct-00000002', expectedEmail: 'beta@example.test', expectedHash: '0123456789ab',
-      switchId: 'c23a61d2-ae25-4ea9-b900-f3941f4ba516'
-    }
-  };
-  let captured;
-  const spawnProcess = (command, args, opts) => { captured = { command, args, env: opts.env }; return { unref() {} }; };
-  // Missing worker fails closed with invalid-switch-worker rather than raw ENOENT
-  assert.throws(() => scheduleRelaunchWithDebugPort({ ...options, spawnProcess }), /invalid-switch-worker/);
-
-  const worker = join(pluginDir, 'lib', 'mac-switch-worker.mjs');
-  writeFileSync(worker, `import { appendFileSync } from 'node:fs';
-const phase = process.argv[2];
-appendFileSync(process.env.TRACE_FILE, phase + (process.env.AGY_SWITCH_FAILURE_REASON || '') + '\\n');
-if (phase === 'restore') process.exitCode = Number(process.env.RESTORE_STATUS || 0);
-`);
-  assert.throws(() => scheduleRelaunchWithDebugPort({ ...options, credentialSwitch: {}, spawnProcess }), /invalid-credential-switch/);
-  assert.throws(() => scheduleRelaunchWithDebugPort({ ...options, onboardingSync: { email: 'other@example.test' }, spawnProcess }), /invalid-onboarding/);
-  assert.equal(scheduleRelaunchWithDebugPort({ ...options, spawnProcess }).scheduled, true);
-  assert.equal(captured.env.AGY_SWITCH_ID, options.credentialSwitch.switchId);
-  assert.equal(captured.env.AGY_SWITCH_EMAIL, options.credentialSwitch.expectedEmail);
-  assert.equal(captured.env.AGY_ONBOARDING_EMAIL, options.credentialSwitch.expectedEmail);
-  assert.equal(captured.env.AGY_SWITCH_FAILURE_REASON, undefined);
-  assert.equal(captured.command, '/bin/sh');
-  const script = captured.args[1];
-  assert.ok(script.includes('/bin/ps -axww -o pid=,comm='));
-  assert.ok(!script.includes('/bin/ps -axo'));
-  assert.ok(!script.includes('pid=,args='));
-  assert.match(script, /\(\n[\s\S]+\n\) <\/dev\/null >\/dev\/null 2>&1 &$/);
-  assert.ok(script.indexOf('kill -TERM $main_pids') < script.indexOf('switch_worker restore'));
-  assert.ok(!script.includes('agy.onboarding.lastLoginUsername'));
-  assert.ok(!script.includes(options.credentialSwitch.expectedEmail));
-
-  // Pending macOS deferred switch must block competing cold-start / proxy / mac auto-relaunches
-  const now = Date.now();
-  writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({
-    pendingSwitch: { switchId: options.credentialSwitch.switchId, targetId: 'acct-00000002', targetEmail: 'beta@example.test', atMs: now }
-  }));
-  const blocked = scheduleRelaunchWithDebugPort({
-    platform: 'darwin', home: root, dataDir, env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, spawnProcess
-  });
-  assert.equal(blocked.scheduled, false);
-  assert.equal(blocked.reason, 'account-switch-pending');
-  assert.equal(shouldAutoRelaunchProxy({
-    dataDir, platform: 'darwin', env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001' },
-    enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7890', runtimeProxyReason: 'not-applied', now
-  }).reason, 'account-switch-pending');
-  assert.equal(shouldAutoRelaunchMac({
-    dataDir, platform: 'darwin', env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001' },
-    enabled: true, macAutoRelaunch: true, now
-  }).reason, 'account-switch-pending');
-
-  if (process.platform !== 'win32') {
-    const syntax = spawnSync('/bin/sh', ['-n', '-c', script], { encoding: 'utf8' });
-    assert.equal(syntax.status, 0, syntax.stderr);
-    const openStub = join(root, 'open');
-    writeFileSync(openStub, '#!/bin/sh\nif [ -n "$AGY_SWITCH_EMAIL$AGY_SWITCH_HASH$AGY_ONBOARDING_EMAIL$AGY_RELAUNCH_TARGET" ]; then exit 3; fi\necho open >> "$TRACE_FILE"\ntest -z "$FAIL_OPEN"\n', { mode: 0o700 });
-    const syncScript = script.replace(/\)\s*<\/dev\/null >\/dev\/null 2>&1 &$/, ')');
-    assert.notEqual(syncScript, script);
-    const harness = syncScript.replaceAll('/bin/ps ', '/usr/bin/true ').replaceAll('/usr/bin/open ', '"$OPEN_STUB" ').replace('sleep 1.0', ':');
-    const cases = [
-      [{}, 0, ['restore', 'open', 'launched']],
-      [{ RESTORE_STATUS: '1' }, 1, ['restore', 'open']],
-      [{ RESTORE_STATUS: '2' }, 2, ['restore']],
-      [{ FAIL_OPEN: '1' }, 1, ['restore', 'open', 'failedlaunch-failed']]
-    ];
-    for (const [flags, status, phases] of cases) {
-      const traceFile = join(root, phases.at(-1) + '.log');
-      const run = spawnSync('/bin/sh', ['-c', harness], {
-        env: { ...captured.env, ...flags, TRACE_FILE: traceFile, OPEN_STUB: openStub }, encoding: 'utf8'
-      });
-      assert.equal(run.status, status, run.stderr);
-      assert.deepEqual(readFileSync(traceFile, 'utf8').trim().split('\n'), phases);
-    }
   }
 });
 
@@ -492,23 +354,6 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     assert.ok(script.includes('/usr/bin/open -a "$target" --args --remote-debugging-port=0 >/dev/null 2>&1'));
     assert.ok(!script.includes('--remote-debugging-port=0 >/dev/null 2>&1 &'));
 
-    // Also verify proxy-enabled macOS launch omits -n on both primary and fallback open commands
-    const proxySpawned = [];
-    scheduleRelaunchWithDebugPort({
-      dataDir: join(root, 'data'),
-      home: root,
-      platform: 'darwin',
-      proxy: { enabled: true, url: 'http://127.0.0.1:7897', bypass: '', forceHttp1: false },
-      env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe },
-      spawnProcess(cmd, args, opts) { proxySpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    const proxyScript = proxySpawned[0].args[1];
-    assert.ok(proxyScript.includes('/bin/ps -axww -o pid=,comm='));
-    assert.match(proxyScript, /\(\n[\s\S]+\n\) <\/dev\/null >\/dev\/null 2>&1 &$/);
-    assert.ok(!proxyScript.includes('/usr/bin/open -n'));
-    assert.ok(proxyScript.includes('/usr/bin/open -a "$target" "$@" --args --remote-debugging-port=0'));
-    assert.ok(proxyScript.includes('|| /usr/bin/open -a "$target" --args --remote-debugging-port=0'));
-
     // Verify sidecars/inspector/main.mjs waits until missingPortPolls >= 2 before cold-start macAutoRelaunch
     const mainSrc = readFileSync(join(process.cwd(), 'sidecars', 'inspector', 'main.mjs'), 'utf8');
     assert.match(mainSrc, /if\s*\(current\.enabled\s*!==\s*false\s*&&\s*missingPortPolls\s*>=\s*2\)\s*\{[\s\S]*?relaunchCoordinator\.attemptMac/);
@@ -516,8 +361,6 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     if (process.platform !== 'win32') {
       const check = spawnSync('sh', ['-n', '-c', script], { encoding: 'utf8' });
       assert.equal(check.status, 0, check.stderr);
-      const proxyCheck = spawnSync('sh', ['-n', '-c', proxyScript], { encoding: 'utf8' });
-      assert.equal(proxyCheck.status, 0, proxyCheck.stderr);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -850,101 +693,8 @@ test('isRemoteSshEnvironment detects headless SSH remote hosts without false pos
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { ANTIGRAVITY_VSCODE_HOST: '1' } }), true);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { SSH_CONNECTION: '1.2.3.4 22', DISPLAY: ':0' } }), false);
   assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), false);
-  assert.equal(isRemoteSshEnvironment({ platform: 'win32', env: { SSH_CONNECTION: '1.2.3.4 22' } }), false);
   const html = renderAuxPaneHtml({ version: '2.12.8', language: 'zh-CN' });
   assert.ok(html.includes('当前处于 SSH 远端模式'));
-});
-
-test('scheduleRelaunchWithDebugPort reads saved proxy settings across platforms without creating shortcuts', () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-proxy-'));
-  try {
-    const dataDir = join(root, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
-      proxyEnabled: true,
-      proxyUrl: 'socks5h://127.0.0.1:7897',
-      proxyBypass: '192.168.0.0/16',
-      proxyForceHttp1: true
-    }));
-
-    // Windows: reads settings.json automatically (so account switch & update relaunch preserve proxy)
-    const winExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(winExe, '');
-    const winSpawned = [];
-    const winRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      spawnProcess(cmd, args, opts) { winSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(winRes.proxyActive, true);
-    const winJob = JSON.parse(readFileSync(winRes.jobPath, 'utf8'));
-    assert.equal(winJob.proxyEnabled, true);
-    assert.equal(winJob.forceHttp1, true);
-    assert.equal(winJob.proxyEnv.HTTPS_PROXY, 'socks5h://127.0.0.1:7897');
-    assert.equal(winJob.proxyEnv.NO_PROXY, 'localhost,127.0.0.1,::1,192.168.0.0/16');
-    assert.equal(winJob.proxyEnv.GODEBUG, 'http2client=0');
-    assert.deepEqual(winJob.args, [
-      '--remote-debugging-port=0',
-      '--proxy-server=socks5://127.0.0.1:7897',
-      '--proxy-bypass-list=localhost;127.0.0.1;[::1];192.168.0.0/16'
-    ]);
-
-    // macOS: injects env + --env flags + Chromium proxy args and clears helper vars
-    const macApp = join(root, 'Antigravity.app');
-    mkdirSync(join(macApp, 'Contents', 'Resources', 'bin'), { recursive: true });
-    const macLs = join(macApp, 'Contents', 'Resources', 'bin', 'language_server');
-    writeFileSync(macLs, '');
-    const macSpawned = [];
-    const macRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'darwin',
-      env: { ANTIGRAVITY_AGENTAPI_EXE: macLs },
-      spawnProcess(cmd, args, opts) { macSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(macRes.proxyActive, true);
-    assert.equal(macSpawned[0].opts.env.AGY_PROXY_URL, 'socks5h://127.0.0.1:7897');
-    assert.equal(macSpawned[0].opts.env.AGY_PROXY_CHROME_SERVER, 'socks5://127.0.0.1:7897');
-    assert.ok(macSpawned[0].args[1].includes('--env "HTTPS_PROXY=$p_url"'));
-    assert.ok(macSpawned[0].args[1].includes('--proxy-server=$p_chrome'));
-    assert.ok(macSpawned[0].args[1].includes('unset AGY_PROXY_URL'));
-
-    // Linux: exports env + passes Chromium args
-    const linExe = join(root, 'antigravity');
-    writeFileSync(linExe, '');
-    const linSpawned = [];
-    const linRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'linux',
-      env: { APPIMAGE: linExe },
-      spawnProcess(cmd, args, opts) { linSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(linRes.proxyActive, true);
-    assert.ok(linSpawned[0].args[1].includes('export HTTP_PROXY="$p_url"'));
-    assert.ok(linSpawned[0].args[1].includes('--proxy-server=$p_chrome'));
-
-    // Disabled proxy: Windows relaunch explicitly clears stale proxy env vars
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ proxyEnabled: false, proxyUrl: 'http://127.0.0.1:7897' }));
-    const offSpawned = [];
-    const offRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      spawnProcess(cmd, args, opts) { offSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(offRes.proxyActive, false);
-    const offJob = JSON.parse(readFileSync(offRes.jobPath, 'utf8'));
-    assert.equal(offJob.proxyEnabled, false);
-    assert.equal(offJob.proxyEnv, null);
-    assert.deepEqual(offJob.args, ['--remote-debugging-port=0']);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test('readLocalFileForAttach returns base64 media for images/PDFs, mentions for code/folders/oversized, and rejects missing or remote URIs', async () => {
@@ -1031,8 +781,6 @@ test('parseFileUriAnchor, discoverOpenWithApps, and openFileWithApp detect insta
   assert.deepEqual(parseFileUriAnchor('file:///dir/file:12:1-15:0'), { line: null, column: null });
   assert.deepEqual(parseFileUriAnchor('file:///dir/server:8080#L10'), { line: 10, column: null });
 
-  const wslResolved = resolveLocalFilePath('file://wsl.localhost/Ubuntu/home/dev/app.ts#L12', { platform: 'linux' });
-  assert.equal(wslResolved, '/home/dev/app.ts');
   const encodedWinDrive = resolveLocalFilePath('file:///d%3A/repo/lib/launcher.mjs', { platform: 'win32' });
   assert.equal(encodedWinDrive, 'd:\\repo\\lib\\launcher.mjs');
 
@@ -1208,106 +956,13 @@ test('parseFileUriAnchor, discoverOpenWithApps, and openFileWithApp detect insta
 });
 
 
-test('maybeAutoRelaunchProxy automatically relaunches once on cold start when non-TUN proxy is configured and reachable, skips when unreachable, and guards against loops', async () => {
-  const { maybeAutoRelaunchProxy, recordProxyReady } = await import('../lib/launcher.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-proxy-auto-'));
-  try {
-    const dataDir = join(root, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    let relaunchedCount = 0;
-    const fakeRelaunch = () => { relaunchedCount++; return { scheduled: true }; };
-    const env = { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001', LOCALAPPDATA: root };
-    const fakeExe = join(root, 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(fakeExe, '');
-
-    // 1. Proxy port unreachable -> must NOT relaunch
-    const rUnreach = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env,
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_000_000,
-      checkPort: async () => ({ ok: false, error: 'closed' }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rUnreach.relaunched, false);
-    assert.equal(rUnreach.reason, 'proxy-unreachable');
-    assert.equal(relaunchedCount, 0);
-
-    // 2. Proxy port open -> relaunches once
-    const rOk = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env,
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_000_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rOk.relaunched, true);
-    assert.equal(relaunchedCount, 1);
-
-    // 3. Same LS session -> blocked by already-attempted-session
-    const rSame = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env,
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_500_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rSame.relaunched, false);
-    assert.equal(rSame.reason, 'already-attempted-session');
-
-    // 4. New session within cooldown -> blocked by cooldown
-    const rCool = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env: { ...env, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41002' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_030_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rCool.relaunched, false);
-    assert.equal(rCool.reason, 'cooldown');
-
-    // 5. Second consecutive failure opens circuit breaker on 3rd attempt; recordProxyReady resets it
-    await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env: { ...env, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41003' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_300_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(relaunchedCount, 2);
-    const rCircuit = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env: { ...env, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41004' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_600_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rCircuit.relaunched, false);
-    assert.equal(rCircuit.reason, 'circuit-open');
-
-    recordProxyReady({ dataDir });
-    const rReset = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32', env: { ...env, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41005' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 1_900_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: fakeRelaunch
-    });
-    assert.equal(rReset.relaunched, true);
-    assert.equal(relaunchedCount, 3);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('relaunch scripts escalate lingering POSIX processes to SIGKILL, resolve Linux symlinks, and preserve user system proxy env when plugin proxy is off', () => {
+test('relaunch scripts escalate lingering POSIX processes to SIGKILL and resolve Linux symlinks', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-harden-'));
   try {
     const dataDir = join(root, 'data');
     mkdirSync(dataDir, { recursive: true });
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ proxyEnabled: false }));
 
-    // 1. Linux: symlink target resolves realpath, targets main Electron PID before helpers, escalates to SIGKILL, and guards proxy unset
+    // 1. Linux: symlink target resolves realpath, targets main Electron PID before helpers, escalates to SIGKILL
     const realExe = join(root, 'opt-antigravity');
     const symExe = join(root, 'bin-antigravity');
     writeFileSync(realExe, '');
@@ -1325,13 +980,12 @@ test('relaunch scripts escalate lingering POSIX processes to SIGKILL, resolve Li
     const linScript = linSpawned[0].args[1];
     assert.ok(linScript.includes('index($0, " --type=") == 0 && index($0, " --import=") == 0'));
     assert.ok(linScript.includes('kill -KILL $rem_pids'));
-    assert.ok(linScript.includes('if [ -n "$AGY_POWERTOOLS_PROXY_SPEC" ]; then unset HTTP_PROXY'));
     assert.ok(linScript.includes('unset AGY_RELAUNCH_TARGET AGY_RELAUNCH_REAL'));
     if (process.platform !== 'win32') {
       assert.equal(spawnSync('sh', ['-n', '-c', linScript], { encoding: 'utf8' }).status, 0);
     }
 
-    // 2. macOS: signals main Electron process first, drains full Contents/ tree, escalates lingering processes to SIGKILL, and guards proxy unset behind AGY_POWERTOOLS_PROXY_SPEC
+    // 2. macOS: signals main Electron process first, drains full Contents/ tree, escalates lingering processes to SIGKILL
     const macApp = join(root, 'Antigravity.app');
     mkdirSync(join(macApp, 'Contents', 'Resources', 'bin'), { recursive: true });
     const macLs = join(macApp, 'Contents', 'Resources', 'bin', 'language_server');
@@ -1350,165 +1004,16 @@ test('relaunch scripts escalate lingering POSIX processes to SIGKILL, resolve Li
     assert.ok(macScript.includes('kill -KILL $pids'));
     assert.ok(macScript.includes('$AGY_RELAUNCH_TARGET/Contents/'));
     assert.ok(!macScript.includes('/usr/bin/open -n'));
-    assert.ok(macScript.includes('if [ -n "$AGY_POWERTOOLS_PROXY_SPEC" ]; then unset HTTP_PROXY'));
     if (process.platform !== 'win32') {
       assert.equal(spawnSync('sh', ['-n', '-c', macScript], { encoding: 'utf8' }).status, 0);
     }
-
-    // 3. Windows: writes proxyEnabled=false and proxyEnv=null so relaunch-worker preserves user system proxy when AGY_POWERTOOLS_PROXY_SPEC is absent
-    const winExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(winExe, '');
-    const winSpawned = [];
-    const winRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      spawnProcess(cmd, args, opts) { winSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    const winJob = JSON.parse(readFileSync(winRes.jobPath, 'utf8'));
-    assert.equal(winJob.proxyEnabled, false);
-    assert.equal(winJob.proxyEnv, null);
-    assert.deepEqual(winJob.args, ['--remote-debugging-port=0']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architecture (zero PowerShell/.ps1/.lnk) with proxy, onboarding sync, and legacy cleanup (Issues #53, #59 & #61)', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-win-relaunch-53-'));
-  try {
-    const stdDataDir = join(root, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
-    mkdirSync(stdDataDir, { recursive: true });
-    writeFileSync(join(stdDataDir, 'settings.json'), JSON.stringify({
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      proxyBypass: '192.168.0.0/16',
-      proxyForceHttp1: false
-    }));
-    // Seed legacy artifacts from older versions to verify automatic cleanup
-    writeFileSync(join(stdDataDir, 'relaunch-antigravity.ps1'), 'legacy');
-    writeFileSync(join(stdDataDir, 'relaunch-antigravity.lnk'), 'legacy');
-    writeFileSync(join(stdDataDir, 'relaunch-antigravity.ack'), 'legacy');
-
-    const winExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(winExe, '');
-    const appStoragePath = join(root, 'AppData', 'Roaming', 'Antigravity', 'app_storage.json');
-    mkdirSync(join(root, 'AppData', 'Roaming', 'Antigravity'), { recursive: true });
-    writeFileSync(appStoragePath, JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'old@example.com', 'agy.onboarding.lastLoginIsGcpTos': 'false' }));
-
-    // 1. Standard plugin_data dir -> explorer.exe launches static scripts/relaunch-antigravity.cmd (Job Object escape, zero VBScript/PowerShell)
-    const stdSpawned = [];
-    const stdRes = scheduleRelaunchWithDebugPort({
-      dataDir: stdDataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      onboardingSync: { email: 'bob@example.com', isGcpTos: true },
-      appStoragePath,
-      spawnProcess(cmd, args, opts) { stdSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(stdRes.scheduled, true);
-    assert.equal(stdRes.proxyActive, true);
-    assert.equal(stdRes.launchMethod, 'explorer-cmd');
-    assert.ok(stdRes.nonce && stdRes.ackPath && stdRes.jobPath);
-    assert.equal(stdSpawned.length, 1);
-    assert.match(stdSpawned[0].cmd, /explorer\.exe$/i);
-    assert.ok(stdSpawned[0].args[0].endsWith('relaunch-antigravity.cmd'));
-    assert.equal(stdRes.retryLaunch(), 'node-worker');
-    assert.equal(stdSpawned[1].cmd, process.execPath);
-    assert.ok(stdSpawned[1].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(stdSpawned[1].args[1], stdRes.jobPath);
-    assert.equal(stdSpawned[1].opts.env.ELECTRON_RUN_AS_NODE, '1');
-    assert.equal(stdRes.retryLaunch(), '');
-    assert.equal(stdSpawned.some(s => /wscript/i.test(s.cmd) || s.args.some(a => /\.vbs$/i.test(String(a)))), false);
-    assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ps1')), false);
-    assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.lnk')), false);
-    assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ack')), false);
-
-    const stdJob = JSON.parse(readFileSync(stdRes.jobPath, 'utf8'));
-    assert.equal(stdJob.format, 1);
-    assert.equal(stdJob.nonce, stdRes.nonce);
-    assert.equal(stdJob.target, winExe);
-    assert.deepEqual(stdJob.args, [
-      '--remote-debugging-port=0',
-      '--proxy-server=http://127.0.0.1:7897',
-      '--proxy-bypass-list=localhost;127.0.0.1;[::1];192.168.0.0/16'
-    ]);
-    assert.equal(stdJob.proxyEnabled, true);
-    assert.equal(stdJob.forceHttp1, false);
-    assert.equal(stdJob.proxyEnv.HTTPS_PROXY, 'http://127.0.0.1:7897');
-    assert.equal(stdJob.proxyEnv.GODEBUG, undefined);
-    assert.deepEqual(stdJob.onboardingSync, {
-      email: 'bob@example.com',
-      isGcpTos: true,
-      appStoragePath
-    });
-
-    // 1b. Explicit useExplorerCmd: false skips explorer-cmd and goes straight to node-worker
-    const directWorkerSpawned = [];
-    const directWorkerRes = scheduleRelaunchWithDebugPort({
-      dataDir: stdDataDir,
-      home: root,
-      platform: 'win32',
-      useExplorerCmd: false,
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      spawnProcess(cmd, args, opts) { directWorkerSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(directWorkerRes.launchMethod, 'node-worker');
-    assert.equal(directWorkerRes.retryLaunch, undefined);
-    assert.equal(directWorkerSpawned.length, 1);
-    assert.equal(directWorkerSpawned[0].cmd, process.execPath);
-    assert.ok(directWorkerSpawned[0].args[0].endsWith('relaunch-worker.mjs'));
-
-    // 2. Custom dataDir -> direct node-worker (no PowerShell/.lnk/wscript/.vbs)
-    const customDataDir = join(root, 'custom-data');
-    mkdirSync(customDataDir, { recursive: true });
-    const customSpawned = [];
-    const customRes = scheduleRelaunchWithDebugPort({
-      dataDir: customDataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      spawnProcess(cmd, args, opts) { customSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(customRes.launchMethod, 'node-worker');
-    assert.equal(customRes.retryLaunch, undefined);
-    assert.equal(customSpawned.length, 1);
-    assert.equal(customSpawned[0].cmd, process.execPath);
-    assert.ok(customSpawned[0].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(customSpawned[0].args[1], customRes.jobPath);
-    assert.equal(customSpawned[0].opts.env.ELECTRON_RUN_AS_NODE, '1');
-    assert.equal(/powershell|wscript/i.test(customSpawned[0].cmd), false);
-
-    // 3. POSIX macOS/Linux relaunch still injects post-exit onboarding sync safely via env vars
-    const linExe = join(root, 'antigravity-lin');
-    writeFileSync(linExe, '');
-    const linSpawned = [];
-    scheduleRelaunchWithDebugPort({
-      dataDir: customDataDir,
-      home: root,
-      platform: 'linux',
-      env: { APPIMAGE: linExe },
-      onboardingSync: { email: 'bob@example.com', isGcpTos: false },
-      appStoragePath: join(root, 'lin_storage.json'),
-      spawnProcess(cmd, args, opts) { linSpawned.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(linSpawned[0].opts.env.AGY_ONBOARDING_EMAIL, 'bob@example.com');
-    assert.equal(linSpawned[0].opts.env.AGY_ONBOARDING_GCP_TOS, 'false');
-    assert.ok(linSpawned[0].args[1].includes('agy.onboarding.lastLoginUsername'));
-    if (process.platform !== 'win32') {
-      assert.equal(spawnSync('sh', ['-n', '-c', linSpawned[0].args[1]], { encoding: 'utf8' }).status, 0);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('recordDebugPortReady and recordProxyReady clear relaunch cooldown timestamps on success so reopening within 120s still auto-relaunches (Issue #64)', async () => {
-  const { maybeAutoRelaunchMac, maybeAutoRelaunchProxy, recordDebugPortReady, recordProxyReady } = await import('../lib/launcher.mjs');
+test('recordDebugPortReady clears relaunch cooldown timestamps on success so reopening within 120s still auto-relaunches (Issue #64)', async () => {
+  const { maybeAutoRelaunchMac, recordDebugPortReady } = await import('../lib/launcher.mjs');
   const root = mkdtempSync(join(tmpdir(), 'agy-cooldown-reset-64-'));
   try {
     const dataDir = join(root, 'data');
@@ -1537,257 +1042,56 @@ test('recordDebugPortReady and recordProxyReady clear relaunch cooldown timestam
     assert.equal(r2.relaunched, true);
     assert.equal(relaunches, 2);
 
-    // 2. Proxy auto-relaunch also clears cooldown after recordProxyReady
-    const p1 = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'darwin',
-      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:52001' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 2_000_000,
-      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
-    });
-    assert.equal(p1.relaunched, true);
-    recordProxyReady({ dataDir });
-
-    const p2 = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'darwin',
-      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:52002' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 2_025_000,
-      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
-    });
-    assert.equal(p2.relaunched, true);
-    assert.equal(relaunches, 4);
+    assert.equal(relaunches, 2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('cold-start proxy probe and missing-debug-port macOS check coordinate so concurrent triggers schedule at most one relaunch (Issue #64)', async () => {
-  const { createColdStartRelaunchCoordinator, maybeAutoRelaunchMac, maybeAutoRelaunchProxy } = await import('../lib/launcher.mjs');
+test('cold-start coordinator schedules at most one macOS relaunch per session', async () => {
+  const { createColdStartRelaunchCoordinator } = await import('../lib/launcher.mjs');
   const root = mkdtempSync(join(tmpdir(), 'agy-race-64-'));
   try {
-    const macApp = join(root, 'Applications', 'Antigravity.app');
-    mkdirSync(macApp, { recursive: true });
-
-    // Case 1: Coordinator defers macOS check during async proxy checkPort; when proxy is reachable, only 1 relaunch fires.
-    const dataDir1 = join(root, 'd1');
-    mkdirSync(dataDir1, { recursive: true });
-    let resolvePort1;
-    let calls1 = 0;
-    const coord1 = createColdStartRelaunchCoordinator({
-      dataDir: dataDir1,
+    mkdirSync(join(root, 'Applications', 'Antigravity.app'), { recursive: true });
+    const dataDir = join(root, 'd1');
+    mkdirSync(dataDir, { recursive: true });
+    let calls = 0;
+    const coord = createColdStartRelaunchCoordinator({
+      dataDir,
       home: root,
       platform: 'darwin',
       env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:53001' },
       now: () => 3_000_000,
-      checkPort: () => new Promise(res => { resolvePort1 = res; }),
-      relaunch: () => { calls1++; return { scheduled: true }; }
+      relaunch: () => { calls++; return { scheduled: true }; }
     });
-    const proxyPromise1 = coord1.attemptProxy({
-      enabled: true,
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied'
-    });
-    assert.equal(coord1.isProxyProbeInFlight(), true);
-    const macDuringProbe1 = coord1.attemptMac({ enabled: true, macAutoRelaunch: true });
-    assert.equal(macDuringProbe1.relaunched, false);
-    assert.equal(macDuringProbe1.reason, 'deferred-for-proxy-probe');
-    resolvePort1({ ok: true });
-    const proxyRes1 = await proxyPromise1;
-    assert.equal(proxyRes1.relaunched, true);
-    assert.equal(calls1, 1);
-    const macAfter1 = coord1.attemptMac({ enabled: true, macAutoRelaunch: true });
-    assert.equal(macAfter1.relaunched, false);
-    assert.equal(calls1, 1);
-
-    // Case 2: Proxy is unreachable -> deferred macOS check runs immediately after probe finishes, still exactly 1 relaunch.
-    const dataDir2 = join(root, 'd2');
-    mkdirSync(dataDir2, { recursive: true });
-    let resolvePort2;
-    let calls2 = 0;
-    const coord2 = createColdStartRelaunchCoordinator({
-      dataDir: dataDir2,
-      home: root,
-      platform: 'darwin',
-      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:53002' },
-      now: () => 3_100_000,
-      checkPort: () => new Promise(res => { resolvePort2 = res; }),
-      relaunch: () => { calls2++; return { scheduled: true }; }
-    });
-    const proxyPromise2 = coord2.attemptProxy({
-      enabled: true,
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied'
-    });
-    coord2.attemptMac({ enabled: true, macAutoRelaunch: true });
-    resolvePort2({ ok: false, error: 'ECONNREFUSED' });
-    const proxyRes2 = await proxyPromise2;
-    assert.equal(proxyRes2.relaunched, false);
-    assert.equal(calls2, 1);
-
-    // Case 3: Direct low-level race without coordinator — maybeAutoRelaunchProxy re-reads relaunch-state.json after await checkPort.
-    const dataDir3 = join(root, 'd3');
-    mkdirSync(dataDir3, { recursive: true });
-    let resolvePort3;
-    let calls3 = 0;
-    const fakeRelaunch3 = () => { calls3++; return { scheduled: true }; };
-    const env3 = { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:53003' };
-    const lowProxyPromise = maybeAutoRelaunchProxy({
-      dataDir: dataDir3, home: root, platform: 'darwin', env: env3,
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 3_200_000,
-      checkPort: () => new Promise(res => { resolvePort3 = res; }),
-      relaunch: fakeRelaunch3
-    });
-    const lowMacRes = maybeAutoRelaunchMac({
-      dataDir: dataDir3, home: root, platform: 'darwin', env: env3,
-      enabled: true, macAutoRelaunch: true, now: 3_200_000, relaunch: fakeRelaunch3
-    });
-    assert.equal(lowMacRes.relaunched, true);
-    resolvePort3({ ok: true });
-    const lowProxyRes = await lowProxyPromise;
-    assert.equal(lowProxyRes.relaunched, false);
-    assert.equal(lowProxyRes.reason, 'already-attempted-session');
-    assert.equal(calls3, 1);
+    assert.equal(coord.isScheduled(), false);
+    const first = coord.attemptMac({ enabled: true, macAutoRelaunch: true });
+    assert.equal(first.relaunched, true);
+    assert.equal(coord.isScheduled(), true);
+    const second = coord.attemptMac({ enabled: true, macAutoRelaunch: true });
+    assert.equal(second.relaunched, false);
+    assert.equal(second.reason, 'already-attempted-session');
+    assert.equal(calls, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('shouldAutoRelaunchProxy handles unmanaged external proxy conflicts, ready hooks cross-clear cooldowns, and Windows relaunch writes credentialSwitch/clearScopePath (Issues #93 & #97)', async () => {
-  const { createColdStartRelaunchCoordinator, shouldAutoRelaunchProxy, recordDebugPortReady, recordProxyReady } = await import('../lib/launcher.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-93-97-'));
-  try {
-    const dataDir = join(root, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    const env = { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:59001' };
-
-    // Issue #93: external OS proxy conflict (config-changed + runtimeProxyManaged: false) triggers auto-relaunch,
-    // whereas managed Powertools config-changed (runtimeProxyManaged: true or omitted) does not
-    assert.equal(shouldAutoRelaunchProxy({
-      dataDir, platform: 'win32', env, enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'config-changed', runtimeProxyManaged: false, now: 5_000_000
-    }).relaunch, true);
-    assert.equal(shouldAutoRelaunchProxy({
-      dataDir, platform: 'win32', env, enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'config-changed', runtimeProxyManaged: true, now: 5_000_000
-    }).relaunch, false);
-    assert.equal(shouldAutoRelaunchProxy({
-      dataDir, platform: 'win32', env, enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'config-changed', now: 5_000_000
-    }).relaunch, false);
-
-    // P0 #1: createColdStartRelaunchCoordinator().attemptProxy forwards runtimeProxyManaged (and managedByPowertools alias)
-    const coordDir = join(root, 'coord-data');
-    mkdirSync(coordDir, { recursive: true });
-    const fakeWinExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(fakeWinExe, '');
-    const coordEnv = { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:59099', LOCALAPPDATA: join(root, 'AppData', 'Local') };
-    let coordRelaunches = 0;
-    const coordManaged = createColdStartRelaunchCoordinator({
-      dataDir: coordDir,
-      home: root,
-      platform: 'win32',
-      env: coordEnv,
-      now: () => 5_100_000,
-      checkPort: async () => ({ ok: true }),
-      relaunch: () => { coordRelaunches++; return { scheduled: true }; }
-    });
-    const skippedManaged = await coordManaged.attemptProxy({
-      enabled: true,
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'config-changed',
-      runtimeProxyManaged: true
-    });
-    assert.equal(skippedManaged.relaunched, false);
-    assert.equal(coordRelaunches, 0);
-    const triggeredUnmanaged = await coordManaged.attemptProxy({
-      enabled: true,
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'config-changed',
-      runtimeProxyManaged: false
-    });
-    assert.equal(triggeredUnmanaged.relaunched, true);
-    assert.equal(coordRelaunches, 1);
-
-    // P1 #3: recordDebugPortReady({ preserveBlocked: true }) clears cooldowns without wiping lastRelaunchBlockedAt
-    const stateFile = join(dataDir, 'relaunch-state.json');
-    writeFileSync(stateFile, JSON.stringify({
-      lastProxyAutoRelaunchAt: 12345,
-      lastAutoRelaunchAt: 67890,
-      lastRelaunchAt: 54321,
-      lastRelaunchBlockedAt: 999000,
-      lastRelaunchBlockedReason: 'relaunch-blocked'
-    }));
-    recordDebugPortReady({ dataDir, preserveBlocked: true });
-    const afterPreserve = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(afterPreserve.lastProxyAutoRelaunchAt, 0);
-    assert.equal(afterPreserve.lastAutoRelaunchAt, 0);
-    assert.equal(afterPreserve.lastRelaunchAt, 0);
-    assert.equal(afterPreserve.lastRelaunchBlockedAt, 999000);
-    assert.equal(afterPreserve.lastRelaunchBlockedReason, 'relaunch-blocked');
-
-    // recordDebugPortReady (default preserveBlocked: false) clears BOTH cooldowns and lastRelaunchBlockedAt; recordProxyReady does the same
-    writeFileSync(stateFile, JSON.stringify({ lastProxyAutoRelaunchAt: 12345, lastAutoRelaunchAt: 67890, lastRelaunchBlockedAt: 999 }));
-    recordDebugPortReady({ dataDir });
-    const afterDebug = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(afterDebug.lastProxyAutoRelaunchAt, 0);
-    assert.equal(afterDebug.lastAutoRelaunchAt, 0);
-    assert.equal(afterDebug.lastRelaunchBlockedAt, 0);
-
-    writeFileSync(stateFile, JSON.stringify({ lastProxyAutoRelaunchAt: 12345, lastAutoRelaunchAt: 67890, lastRelaunchBlockedAt: 999 }));
-    recordProxyReady({ dataDir });
-    const afterProxy = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(afterProxy.lastProxyAutoRelaunchAt, 0);
-    assert.equal(afterProxy.lastAutoRelaunchAt, 0);
-    assert.equal(afterProxy.lastRelaunchBlockedAt, 0);
-
-    // Issue #97: scheduleRelaunchWithDebugPort writes sanitized credentialSwitch & clearScopePath into relaunch-job.json
-    const winExe = fakeWinExe;
-    const scopeProfile = join(root, 'AppData', 'Roaming', 'Antigravity');
-    mkdirSync(scopeProfile, { recursive: true });
-    const scopePath = join(scopeProfile, 'credential-user-scope');
-    const res = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
-      credentialSwitch: { accountId: 'acct-b', expectedEmail: 'beta@example.com' },
-      clearScopePath: scopePath,
-      spawnProcess: () => ({ unref() {} })
-    });
-    const job = JSON.parse(readFileSync(res.jobPath, 'utf8'));
-    assert.deepEqual(job.credentialSwitch, { accountId: 'acct-b', expectedEmail: 'beta@example.com' });
-    assert.equal(job.clearScopePath, join(realpathSync.native(scopeProfile), 'credential-user-scope'));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('scripts/launch-macos.mjs builds live-config plans, scrubs env, uses open --env with inherited-env fallback, and redacts credentials in output (Issues #87 & #101)', async () => {
+test('scripts/launch-macos.mjs builds the open plan, scrubs sidecar env, and keeps the debug flag', async () => {
   const {
     buildMacDirectLaunchPlan,
     launchMacDirect,
     sanitizeLaunchPlanForOutput,
     parseMacLaunchCliArgs
   } = await import('../scripts/launch-macos.mjs');
-  const { inspectProxyRuntime } = await import('../lib/proxy.mjs');
-  const { createSettingsStore } = await import('../lib/settings.mjs');
   const root = mkdtempSync(join(tmpdir(), 'agy-mac-direct-'));
   try {
     const home = join(root, 'home');
     const dataDir = join(root, 'data');
     mkdirSync(dataDir, { recursive: true });
-    const store = createSettingsStore(dataDir);
     const app = '/Applications/Antigravity.app';
 
-    // 1. Proxy disabled preserves user external proxy and does not add --env flags
-    const offPlan = buildMacDirectLaunchPlan({
+    const plan = buildMacDirectLaunchPlan({
       platform: 'darwin',
       home,
       dataDir,
@@ -1800,99 +1104,27 @@ test('scripts/launch-macos.mjs builds live-config plans, scrubs env, uses open -
         ANTIGRAVITY_SIDECAR_TOKEN: 'secret-tok',
         ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000',
         GITHUB_TOKEN: 'ghp_must_not_leak'
-      }
-    });
-    assert.equal(offPlan.command, '/usr/bin/open');
-    assert.equal(offPlan.usesEnvFlags, false);
-    assert.deepEqual(offPlan.primaryArgs, ['-a', app, '--args', '--remote-debugging-port=0']);
-    assert.deepEqual(offPlan.fallbackArgs, ['-a', app, '--args', '--remote-debugging-port=0']);
-    assert.equal(offPlan.env.HTTPS_PROXY, 'http://user-corp-proxy:8080');
-    assert.equal(offPlan.env.ELECTRON_RUN_AS_NODE, undefined);
-    assert.equal(offPlan.env.NODE_OPTIONS, undefined);
-    assert.equal(offPlan.env.NODE_USE_ENV_PROXY, undefined);
-    assert.equal(offPlan.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
-    assert.equal(offPlan.env.ANTIGRAVITY_LS_ADDRESS, undefined);
-    assert.equal(inspectProxyRuntime(store.get(), offPlan.env).reason, 'disabled');
-
-    // 2. Proxy enabled with credentials + proxyForceHttp1 -> dynamic settings, --env primary + fallbackArgs, sidecar match, credential redaction
-    const authUrl = 'socks5h://alice:super-secret-pw@127.0.0.1:7897';
-    const enabledSettings = store.set({
-      proxyEnabled: true,
-      proxyUrl: authUrl,
-      proxyBypass: '.internal, 10.0.0.0/8',
-      proxyForceHttp1: true
-    });
-    const onPlan = buildMacDirectLaunchPlan({
-      platform: 'darwin',
-      home,
-      dataDir,
-      sourceApp: app,
-      env: {
-        HTTPS_PROXY: 'http://user-corp-proxy:8080',
-        ELECTRON_RUN_AS_NODE: '1',
-        NODE_USE_ENV_PROXY: '1',
-        ANTIGRAVITY_SIDECAR_PORT: '9999',
-        GITHUB_TOKEN: 'ghp_must_not_leak'
       },
       extraArgs: ['-psn_0_123456', '/Users/dev/project']
     });
-    assert.equal(onPlan.usesEnvFlags, true);
-    assert.deepEqual(onPlan.appArgs, [
-      '--remote-debugging-port=0',
-      '--proxy-server=socks5://127.0.0.1:7897',
-      '--proxy-bypass-list=localhost;127.0.0.1;[::1];.internal;10.0.0.0/8',
-      '/Users/dev/project'
-    ]);
-    assert.deepEqual(onPlan.fallbackArgs, [
-      '-a', app, '--args',
-      '--remote-debugging-port=0',
-      '--proxy-server=socks5://127.0.0.1:7897',
-      '--proxy-bypass-list=localhost;127.0.0.1;[::1];.internal;10.0.0.0/8',
-      '/Users/dev/project'
-    ]);
-    assert.ok(onPlan.primaryArgs.includes('--env'));
-    assert.ok(onPlan.primaryArgs.includes(`HTTPS_PROXY=${authUrl}`));
-    assert.ok(onPlan.primaryArgs.includes(`https_proxy=${authUrl}`));
-    assert.ok(onPlan.primaryArgs.includes('GODEBUG=http2client=0'));
-    assert.ok(onPlan.primaryArgs.indexOf('--env') < onPlan.primaryArgs.indexOf('-a'));
-    for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
-      assert.equal(onPlan.env[k], authUrl);
-    }
-    assert.equal(onPlan.env.NO_PROXY, 'localhost,127.0.0.1,::1,.internal,10.0.0.0/8');
-    assert.equal(onPlan.env.no_proxy, onPlan.env.NO_PROXY);
-    assert.equal(onPlan.env.GODEBUG, 'http2client=0');
-    assert.equal(onPlan.env.NODE_USE_ENV_PROXY, undefined);
-    assert.equal(onPlan.env.ANTIGRAVITY_SIDECAR_PORT, undefined);
-    const rtOn = inspectProxyRuntime(enabledSettings, onPlan.env);
-    assert.equal(rtOn.managedByPowertools, true);
-    assert.equal(rtOn.reason, 'active');
+    assert.equal(plan.command, '/usr/bin/open');
+    assert.deepEqual(plan.appArgs, ['--remote-debugging-port=0', '/Users/dev/project']);
+    assert.deepEqual(plan.primaryArgs, ['-a', app, '--args', '--remote-debugging-port=0', '/Users/dev/project']);
+    // 用户自己的系统代理环境变量保持原样，只清理 Electron / sidecar 相关变量。
+    assert.equal(plan.env.HTTPS_PROXY, 'http://user-corp-proxy:8080');
+    assert.equal(plan.env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(plan.env.NODE_OPTIONS, undefined);
+    assert.equal(plan.env.NODE_USE_ENV_PROXY, undefined);
+    assert.equal(plan.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
+    assert.equal(plan.env.ANTIGRAVITY_LS_ADDRESS, undefined);
 
-    // Sanitized output never leaks proxy password or unrelated env secrets
-    const safeOut = sanitizeLaunchPlanForOutput(onPlan);
-    const safeJson = JSON.stringify(safeOut);
-    assert.equal(safeJson.includes('super-secret-pw'), false);
-    assert.equal(safeJson.includes('ghp_must_not_leak'), false);
-    assert.equal(safeOut.proxy.displayUrl, 'socks5h://***@127.0.0.1:7897');
-    assert.equal(safeOut.proxyEnv.HTTPS_PROXY, 'socks5h://***@127.0.0.1:7897');
-    assert.ok(safeOut.primaryArgs.includes('HTTPS_PROXY=socks5h://***@127.0.0.1:7897'));
+    const safeOut = sanitizeLaunchPlanForOutput(plan);
+    assert.equal(JSON.stringify(safeOut).includes('ghp_must_not_leak'), false);
+    assert.deepEqual(safeOut.primaryArgs, plan.primaryArgs);
 
-    // 3. Updating settings & disabling proxy clears plugin-managed proxy env and GODEBUG dynamically
-    const h2Settings = store.set({ proxyUrl: 'http://127.0.0.1:4567', proxyForceHttp1: false });
-    const updatedPlan = buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, sourceApp: app, env: onPlan.env });
-    assert.equal(updatedPlan.env.GODEBUG, undefined);
-    assert.ok(updatedPlan.appArgs.includes('--proxy-server=http://127.0.0.1:4567'));
-    assert.equal(inspectProxyRuntime(h2Settings, updatedPlan.env).reason, 'active');
+    const newInstancePlan = buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, sourceApp: app, newInstance: true, env: {} });
+    assert.deepEqual(newInstancePlan.primaryArgs, ['-n', '-a', app, '--args', '--remote-debugging-port=0']);
 
-    const disabledSettings = store.set({ proxyEnabled: false });
-    const clearedPlan = buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, sourceApp: app, env: onPlan.env });
-    assert.equal(clearedPlan.usesEnvFlags, false);
-    assert.equal(clearedPlan.env.HTTPS_PROXY, undefined);
-    assert.equal(clearedPlan.env.AGY_POWERTOOLS_PROXY_SPEC, undefined);
-    assert.equal(clearedPlan.env.GODEBUG, undefined);
-    assert.equal(inspectProxyRuntime(disabledSettings, clearedPlan.env).reason, 'disabled');
-
-    // 4. launchMacDirect: dryRun skips spawn; primary --env succeeds; older macOS --env failure falls back cleanly to inherited env
-    store.set({ proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897', proxyForceHttp1: false });
     let dryCalls = 0;
     const dryRes = launchMacDirect({
       platform: 'darwin', home, dataDir, sourceApp: app, dryRun: true, env: {},
@@ -1903,34 +1135,15 @@ test('scripts/launch-macos.mjs builds live-config plans, scrubs env, uses open -
     assert.equal(dryRes.launched, false);
     assert.equal(dryCalls, 0);
 
-    const primaryCalls = [];
-    const primaryRes = launchMacDirect({
+    const calls = [];
+    const res = launchMacDirect({
       platform: 'darwin', home, dataDir, sourceApp: app, env: {},
-      run(cmd, args, opts) { primaryCalls.push({ cmd, args, opts }); return { status: 0 }; }
+      run(cmd, args, opts) { calls.push({ cmd, args, opts }); return { status: 0 }; }
     });
-    assert.equal(primaryRes.ok, true);
-    assert.equal(primaryRes.usedFallback, false);
-    assert.equal(primaryCalls.length, 1);
-    assert.equal(primaryCalls[0].cmd, '/usr/bin/open');
-    assert.ok(primaryCalls[0].args.includes('--env'));
+    assert.equal(res.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].cmd, '/usr/bin/open');
 
-    const fallbackCalls = [];
-    const fallbackRes = launchMacDirect({
-      platform: 'darwin', home, dataDir, sourceApp: app, env: {},
-      run(cmd, args, opts) {
-        fallbackCalls.push({ cmd, args, opts });
-        if (args.includes('--env')) return { status: 1, stderr: 'unrecognized option --env' };
-        return { status: 0 };
-      }
-    });
-    assert.equal(fallbackRes.ok, true);
-    assert.equal(fallbackRes.usedFallback, true);
-    assert.equal(fallbackCalls.length, 2);
-    assert.equal(fallbackCalls[1].cmd, '/usr/bin/open');
-    assert.equal(fallbackCalls[1].args.includes('--env'), false);
-    assert.equal(fallbackCalls[1].opts.env.HTTPS_PROXY, 'http://127.0.0.1:7897');
-
-    // 5. Platform, missing app, recursive wrapper guard, and CLI arg parsing
     assert.throws(() => buildMacDirectLaunchPlan({ platform: 'linux', home, dataDir, sourceApp: app }), /requires macOS/);
     assert.throws(() => buildMacDirectLaunchPlan({ platform: 'darwin', home, dataDir, resolveApp: () => '' }), /not found/);
     assert.throws(
@@ -1953,7 +1166,6 @@ test('scripts/launch-macos.mjs builds live-config plans, scrubs env, uses open -
     });
     assert.throws(() => parseMacLaunchCliArgs(['--unknown-flag']), /Unknown option/);
 
-    // Direct CLI --help invocation works via main-module guard
     const cliHelp = spawnSync(process.execPath, [join('scripts', 'launch-macos.mjs'), '--help'], { encoding: 'utf8' });
     assert.equal(cliHelp.status, 0, cliHelp.stderr);
     assert.match(cliHelp.stdout, /Usage: node launch-macos\.mjs/);
@@ -2260,148 +1472,6 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
   }
 });
 
-test('scheduleRelaunchWithDebugPort forwards expectedHash, switchId, and canonical profileDir into relaunch-job.json passing validateRelaunchJob (PR #102)', async () => {
-  const { validateRelaunchJob } = await import('../scripts/relaunch-worker.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-pr102-'));
-  try {
-    const dataDir = join(root, 'data');
-    const profileDir = join(root, 'AppData', 'Roaming', 'Antigravity');
-    const appDir = join(root, 'AppData', 'Local', 'Programs', 'antigravity');
-    mkdirSync(dataDir, { recursive: true });
-    mkdirSync(profileDir, { recursive: true });
-    mkdirSync(appDir, { recursive: true });
-    const winExe = join(appDir, 'Antigravity.exe');
-    writeFileSync(winExe, '');
-
-    const switchId = '11111111-2222-3333-4444-555555555555';
-    const expectedHash = 'a1b2c3d4e5f6';
-    const res1 = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local'), APPDATA: join(root, 'AppData', 'Roaming') },
-      onboardingSync: { email: 'bob@example.com', isGcpTos: true },
-      credentialSwitch: {
-        accountId: 'acct-bob',
-        expectedEmail: 'bob@example.com',
-        expectedHash,
-        switchId
-      },
-      profileDir,
-      clearScopePath: join(profileDir, 'credential-user-scope'),
-      spawnProcess() { return { unref() {} }; }
-    });
-    assert.equal(res1.scheduled, true);
-    const job1 = JSON.parse(readFileSync(res1.jobPath, 'utf8'));
-    const canonicalProfile = realpathSync.native ? realpathSync.native(profileDir) : realpathSync(profileDir);
-    assert.deepEqual(job1.credentialSwitch, {
-      accountId: 'acct-bob',
-      expectedEmail: 'bob@example.com',
-      expectedHash,
-      switchId
-    });
-    assert.equal(job1.profileDir, canonicalProfile);
-    assert.equal(job1.onboardingSync.appStoragePath, join(canonicalProfile, 'app_storage.json'));
-    assert.equal(job1.clearScopePath, join(canonicalProfile, 'credential-user-scope'));
-    assert.deepEqual(validateRelaunchJob(job1, { jobPath: res1.jobPath }), { valid: true });
-
-    // Omitting explicit profileDir on native Windows with credentialSwitch derives canonical antigravityUserDataDir
-    const res2 = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local'), APPDATA: join(root, 'AppData', 'Roaming') },
-      onboardingSync: { email: 'bob@example.com', isGcpTos: false },
-      credentialSwitch: {
-        accountId: 'acct-bob',
-        expectedEmail: 'bob@example.com',
-        expectedHash,
-        switchId
-      },
-      spawnProcess() { return { unref() {} }; }
-    });
-    const job2 = JSON.parse(readFileSync(res2.jobPath, 'utf8'));
-    assert.equal(job2.profileDir, canonicalProfile);
-    assert.equal(job2.onboardingSync.appStoragePath, join(canonicalProfile, 'app_storage.json'));
-    assert.deepEqual(validateRelaunchJob(job2, { jobPath: res2.jobPath }), { valid: true });
-
-    // An invalid switch must not become a credential-free relaunch.
-    for (const invalid of [{ expectedHash: 'not-valid-hash' }, { expectedHash: '' }, { switchId: 'bad-uuid' }]) {
-      assert.throws(() => scheduleRelaunchWithDebugPort({
-        dataDir, home: root, platform: 'win32', execPath: winExe, profileDir,
-        credentialSwitch: { accountId: 'acct-bob', expectedEmail: 'bob@example.com', expectedHash, switchId, ...invalid },
-        spawnProcess() { assert.fail('invalid switch reached the launcher'); }
-      }), /invalid-credential-switch/);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('scheduleRelaunchWithDebugPort keeps native Windows jobs free of wslMode/--wsl-distro and equips WSL2 jobs with wslMode, --wsl-distro, and %TEMP% worker copy (Issue #113)', async () => {
-  const { validateRelaunchJob } = await import('../scripts/relaunch-worker.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-113-'));
-  try {
-    const dataDir = join(root, 'data');
-    const appDir = join(root, 'AppData', 'Local', 'Programs', 'antigravity');
-    const winTempDir = join(root, 'win-temp');
-    mkdirSync(dataDir, { recursive: true });
-    mkdirSync(appDir, { recursive: true });
-    mkdirSync(winTempDir, { recursive: true });
-    const winExe = join(appDir, 'Antigravity.exe');
-    writeFileSync(winExe, '');
-
-    // Native Windows omits wslMode and --wsl-distro even if WSL_DISTRO_NAME happens to exist in env
-    const winRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local'), WSL_DISTRO_NAME: 'Ubuntu-24.04' },
-      spawnProcess() { return { unref() {} }; }
-    });
-    const winJob = JSON.parse(readFileSync(winRes.jobPath, 'utf8'));
-    assert.equal(winJob.wslMode, undefined);
-    assert.deepEqual(winJob.args, ['--remote-debugging-port=0']);
-    assert.deepEqual(validateRelaunchJob(winJob, { jobPath: winRes.jobPath }), { valid: true });
-
-    // WSL2 reads saved proxy settings.json, adds --wsl-distro & wslMode: true, copies worker to %TEMP%, and sets cwd
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
-      proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      proxyBypass: '10.0.0.0/8',
-      proxyForceHttp1: false
-    }));
-    let wslSpawn = null;
-    const wslRes = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'linux',
-      env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
-      wsl: true,
-      resolveWslExe: () => ({ winPath: 'C:\\Users\\dev\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe', wslPath: '' }),
-      resolveWslTemp: () => ({ winPath: 'C:\\Users\\dev\\AppData\\Local\\Temp', wslPath: winTempDir }),
-      resolveWslNode: () => ({ command: '/mnt/c/Program Files/nodejs/node.exe', extraEnv: {} }),
-      spawnProcess(cmd, args, opts) { wslSpawn = { cmd, args, opts }; return { unref() {} }; }
-    });
-    assert.equal(wslRes.proxyActive, true);
-    assert.equal(wslSpawn.args[0], 'C:\\Users\\dev\\AppData\\Local\\Temp\\agy-powertools-relaunch-worker.mjs');
-    assert.equal(wslSpawn.opts.cwd, winTempDir);
-    const wslJob = JSON.parse(readFileSync(join(winTempDir, 'agy-powertools-relaunch-job.json'), 'utf8'));
-    assert.equal(wslJob.wslMode, true);
-    assert.equal(wslJob.forceHttp1, false);
-    assert.equal(wslJob.proxyEnv.GODEBUG, undefined);
-    assert.deepEqual(wslJob.args, [
-      '--remote-debugging-port=0',
-      '--wsl-distro=Ubuntu-24.04',
-      '--proxy-server=http://127.0.0.1:7897',
-      '--proxy-bypass-list=localhost;127.0.0.1;[::1];10.0.0.0/8'
-    ]);
-    assert.deepEqual(validateRelaunchJob(wslJob, { exists: () => true }), { valid: true });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or whitespace while keeping /preload.js readable', async () => {
   for (const emptyToken of ['', '   ']) {
     const freePort = await new Promise((resolve, reject) => {
@@ -2444,131 +1514,6 @@ test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or
     } finally {
       await close();
     }
-  }
-});
-
-test('Issue #141: proxy auto-relaunch circuit breaker self-heals from legacy deadlocked state, preserves timestamps in recordDebugPortReady, decays after 30min TTL, and resets via resetProxyAutoRelaunchCircuit', async () => {
-  const {
-    PROXY_CIRCUIT_TTL_MS,
-    inspectProxyAutoRelaunchState,
-    maybeAutoRelaunchProxy,
-    recordDebugPortReady,
-    resetProxyAutoRelaunchCircuit,
-    shouldAutoRelaunchProxy
-  } = await import('../lib/launcher.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'agy-proxy-circuit-141-'));
-  try {
-    const dataDir = join(root, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    const fakeExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
-    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
-    writeFileSync(fakeExe, '');
-    const stateFile = join(dataDir, 'relaunch-state.json');
-    const baseEnv = { LOCALAPPDATA: join(root, 'AppData', 'Local') };
-
-    // 1. Legacy deadlocked state (consecutiveProxyAutoRelaunches: 2, lastProxyAutoRelaunchAt: 0, no proxyCircuitOpenedAt)
-    writeFileSync(stateFile, JSON.stringify({
-      consecutiveProxyAutoRelaunches: 2,
-      lastProxyAutoRelaunchAt: 0,
-      lastProxyAutoRelaunchLsAddress: '127.0.0.1:61000'
-    }));
-    const legacyInspect = inspectProxyAutoRelaunchState(dataDir, 10_000_000);
-    assert.equal(legacyInspect.circuitOpen, false);
-    assert.equal(legacyInspect.retryAfterMs, 0);
-    assert.equal(shouldAutoRelaunchProxy({
-      dataDir, platform: 'win32', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61001' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 10_000_000
-    }).relaunch, true);
-
-    let relaunches = 0;
-    const fakeRelaunch = () => { relaunches++; return { scheduled: true }; };
-    const rRecover = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32',
-      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61001' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: 10_000_000,
-      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
-    });
-    assert.equal(rRecover.relaunched, true);
-    assert.equal(relaunches, 1);
-    let persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(persisted.consecutiveProxyAutoRelaunches, 1);
-    assert.equal(persisted.proxyCircuitOpenedAt, 0);
-
-    // 2. Second failure opens circuit and sets proxyCircuitOpenedAt; recordDebugPortReady() preserves BOTH timestamps!
-    const t2 = 10_200_000;
-    const rTrip = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32',
-      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61002' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: t2,
-      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
-    });
-    assert.equal(rTrip.relaunched, true);
-    assert.equal(relaunches, 2);
-
-    recordDebugPortReady({ dataDir, preserveBlocked: true });
-    persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(persisted.consecutiveProxyAutoRelaunches, 2);
-    assert.equal(persisted.lastProxyAutoRelaunchAt, t2, 'recordDebugPortReady must not zero lastProxyAutoRelaunchAt while consecutiveProxyAutoRelaunches > 0');
-    assert.equal(persisted.proxyCircuitOpenedAt, t2, 'recordDebugPortReady must preserve proxyCircuitOpenedAt');
-
-    // 3. Before 30-min TTL: circuit stays open and inspectProxyAutoRelaunchState reports remaining retryAfterMs
-    const beforeTtl = t2 + PROXY_CIRCUIT_TTL_MS - 1000;
-    const openState = inspectProxyAutoRelaunchState(dataDir, beforeTtl);
-    assert.equal(openState.circuitOpen, true);
-    assert.equal(openState.consecutiveFailures, 2);
-    assert.equal(openState.retryAfterMs, 1000);
-    assert.deepEqual(shouldAutoRelaunchProxy({
-      dataDir, platform: 'win32', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61003' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: beforeTtl
-    }), { relaunch: false, reason: 'circuit-open' });
-
-    // 4. At/after 30-min TTL: circuit decays automatically and next attempt resets consecutive count to 1
-    const afterTtl = t2 + PROXY_CIRCUIT_TTL_MS;
-    const decayedInspect = inspectProxyAutoRelaunchState(dataDir, afterTtl);
-    assert.equal(decayedInspect.circuitOpen, false);
-    assert.equal(decayedInspect.retryAfterMs, 0);
-    const rAfterTtl = await maybeAutoRelaunchProxy({
-      dataDir, home: root, platform: 'win32',
-      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61004' },
-      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
-      runtimeProxyReason: 'not-applied', now: afterTtl,
-      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
-    });
-    assert.equal(rAfterTtl.relaunched, true);
-    assert.equal(relaunches, 3);
-    persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(persisted.consecutiveProxyAutoRelaunches, 1);
-    assert.equal(persisted.proxyCircuitOpenedAt, 0);
-
-    // 5. Explicit resetProxyAutoRelaunchCircuit clears open circuit and blocked timestamp immediately
-    writeFileSync(stateFile, JSON.stringify({
-      consecutiveProxyAutoRelaunches: 2,
-      lastProxyAutoRelaunchAt: afterTtl,
-      proxyCircuitOpenedAt: afterTtl,
-      lastRelaunchBlockedAt: afterTtl,
-      lastRelaunchBlockedReason: 'relaunch-blocked'
-    }));
-    assert.equal(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000).circuitOpen, true);
-    assert.equal(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000).blocked, true);
-
-    resetProxyAutoRelaunchCircuit(dataDir);
-    const afterReset = JSON.parse(readFileSync(stateFile, 'utf8'));
-    assert.equal(afterReset.consecutiveProxyAutoRelaunches, 0);
-    assert.equal(afterReset.lastProxyAutoRelaunchAt, 0);
-    assert.equal(afterReset.proxyCircuitOpenedAt, 0);
-    assert.equal(afterReset.lastRelaunchBlockedAt, 0);
-    assert.deepEqual(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000), {
-      circuitOpen: false,
-      blocked: false,
-      consecutiveFailures: 0,
-      retryAfterMs: 0
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -2661,166 +1606,6 @@ test('Issue #151: startSidecarWebUi maps RATE_LIMITED to HTTP 429 and renderAuxP
     assert.ok(html.includes('updateFeedback.textContent = t.rateLimited;'));
   } finally {
     await close();
-  }
-});
-
-test('Windows relaunch pairs physical profile and plugin data paths with their Junction aliases', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'agy-junction-relaunch-'));
-  try {
-    const gemini = join(root, 'moved-gemini');
-    const dataDir = join(gemini, 'antigravity', 'plugin_data', 'agy-powertools');
-    const profileDir = join(root, 'profile');
-    const alias = join(root, 'profile-alias');
-    mkdirSync(dataDir, { recursive: true });
-    mkdirSync(profileDir);
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
-    symlinkSync(gemini, join(root, '.gemini'), linkType);
-    symlinkSync(profileDir, alias, linkType);
-    const exe = join(root, 'Antigravity.exe');
-    const agentDir = join(root, 'resources', 'app', 'bin', 'arm64');
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(exe, '');
-    const env = { ANTIGRAVITY_AGENTAPI_EXE: join(agentDir, 'language_server_windows_arm64.exe') };
-    const launches = [];
-    const opts = {
-      platform: 'win32', dataDir, home: root, env, execPath: process.execPath, profileDir,
-      credentialSwitch: { accountId: 'acct-target', expectedEmail: 'target@example.test', expectedHash: 'ABCDEF123456', switchId: '11111111-2222-4333-8444-555555555555' },
-      clearScopePath: join(alias, 'credential-user-scope'),
-      spawnProcess(cmd, args, opts) {
-        const child = new EventEmitter();
-        child.unref = () => {};
-        launches.push({ cmd, args, opts, child });
-        return child;
-      }
-    };
-    const scheduled = scheduleRelaunchWithDebugPort(opts);
-    assert.equal(scheduled.target, exe);
-    assert.equal(scheduled.launchMethod, 'explorer-cmd');
-    assert.match(launches[0].cmd, /explorer\.exe$/i);
-    assert.ok(launches[0].args[0].endsWith('relaunch-antigravity.cmd'));
-    const job = JSON.parse(readFileSync(scheduled.jobPath, 'utf8'));
-    assert.equal(job.clearScopePath, join(realpathSync.native(profileDir), 'credential-user-scope'));
-    assert.equal(job.ackPath, join(realpathSync.native(dataDir), 'relaunch-ack.json'));
-    assert.throws(() => scheduleRelaunchWithDebugPort({ ...opts, clearScopePath: join(root, 'credential-user-scope') }), /invalid-switch/);
-    assert.equal(launches.length, 1);
-    launches[0].child.emit('error', Object.assign(new Error('not found'), { code: 'ENOENT' }));
-    let attempts = 0;
-    const verified = await verifyRelaunchStarted(scheduled, {
-      dataDir,
-      waitForAck: ({ nonce }) => {
-        assert.equal(nonce, scheduled.nonce);
-        assert.equal(JSON.parse(readFileSync(scheduled.jobPath, 'utf8')).nonce, nonce);
-        return ++attempts === 2 ? { nonce, state: 'ready' } : null;
-      }
-    });
-    assert.equal(verified.scheduled, true);
-    assert.equal(verified.launchMethod, 'node-worker');
-    assert.equal(launches.length, 2);
-    assert.equal(launches[1].cmd, process.execPath);
-    assert.ok(launches[1].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(launches[1].args.at(-1), scheduled.jobPath);
-    assert.equal(launches.some(l => /wscript/i.test(l.cmd) || l.args.some(a => /\.vbs$/i.test(String(a)))), false);
-    writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ pendingSwitch: { switchId: job.credentialSwitch.switchId, atMs: Date.now() } }));
-    writeFileSync(job.ackPath, JSON.stringify({ appliedSwitchId: job.credentialSwitch.switchId }));
-    const blockedProxy = scheduleRelaunchWithDebugPort({ ...opts, credentialSwitch: null, clearScopePath: '' });
-    assert.equal(blockedProxy.reason, 'account-switch-pending');
-    assert.equal(launches.length, 2);
-    assert.equal(JSON.parse(readFileSync(job.ackPath, 'utf8')).appliedSwitchId, job.credentialSwitch.switchId);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('Windows relaunch uses clean non-VBS explorer-cmd -> node-worker chain with zero VBScript or wscript dependencies', async () => {
-  const launcherModule = await import('../lib/launcher.mjs');
-  assert.equal('inspectWindowsVbsAssociation' in launcherModule, false);
-  assert.equal(existsSync(join(process.cwd(), 'scripts', 'relaunch-antigravity.vbs')), false);
-
-  const root = mkdtempSync(join(tmpdir(), 'agy-non-vbs-relaunch-'));
-  try {
-    const stdDataDir = join(root, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
-    const customDataDir = join(root, 'custom-data');
-    const exeDir = join(root, 'AppData', 'Local', 'Programs', 'antigravity');
-    mkdirSync(stdDataDir, { recursive: true });
-    mkdirSync(customDataDir, { recursive: true });
-    mkdirSync(exeDir, { recursive: true });
-    writeFileSync(join(exeDir, 'Antigravity.exe'), '');
-    const env = { LOCALAPPDATA: join(root, 'AppData', 'Local') };
-
-    // 1. Standard dataDir: explorer-cmd (Job Object escape) -> node-worker fallback -> exhausted
-    const stdSpawns = [];
-    const stdRes = scheduleRelaunchWithDebugPort({
-      dataDir: stdDataDir,
-      home: root,
-      platform: 'win32',
-      env,
-      spawnProcess(cmd, args, opts) { stdSpawns.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(stdRes.scheduled, true);
-    assert.equal(stdRes.launchMethod, 'explorer-cmd');
-    assert.match(stdSpawns[0].cmd, /explorer\.exe$/i);
-    assert.ok(stdSpawns[0].args[0].endsWith('relaunch-antigravity.cmd'));
-    assert.equal(stdRes.retryLaunch(), 'node-worker');
-    assert.equal(stdSpawns[1].cmd, process.execPath);
-    assert.ok(stdSpawns[1].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(stdSpawns[1].args[1], stdRes.jobPath);
-    assert.equal(stdRes.retryLaunch(), '');
-    assert.equal(stdSpawns.some(s => /wscript|powershell/i.test(s.cmd) || s.args.some(a => /\.vbs$/i.test(String(a)))), false);
-
-    // 2. Custom dataDir -> goes straight to node-worker (no retryLaunch)
-    const customSpawns = [];
-    const customRes = scheduleRelaunchWithDebugPort({
-      dataDir: customDataDir,
-      home: root,
-      platform: 'win32',
-      env,
-      spawnProcess(cmd, args, opts) { customSpawns.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(customRes.launchMethod, 'node-worker');
-    assert.equal(customRes.retryLaunch, undefined);
-    assert.equal(customSpawns.length, 1);
-    assert.equal(customSpawns[0].cmd, process.execPath);
-    assert.ok(customSpawns[0].args[0].endsWith('relaunch-worker.mjs'));
-
-    // 3. Plugin dir containing "%" skips explorer-cmd safely and falls back directly to node-worker
-    const percentPlugin = join(root, '100%plugin');
-    mkdirSync(join(percentPlugin, 'scripts'), { recursive: true });
-    writeFileSync(join(percentPlugin, 'scripts', 'relaunch-antigravity.cmd'), '@echo off\r\n');
-    writeFileSync(join(percentPlugin, 'scripts', 'relaunch-worker.mjs'), '');
-    const unsafeSpawns = [];
-    const unsafeRes = scheduleRelaunchWithDebugPort({
-      dataDir: stdDataDir,
-      home: root,
-      platform: 'win32',
-      env,
-      pluginDir: percentPlugin,
-      spawnProcess(cmd, args, opts) { unsafeSpawns.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    assert.equal(unsafeRes.launchMethod, 'node-worker');
-    assert.equal(unsafeRes.retryLaunch, undefined);
-    assert.equal(unsafeSpawns.length, 1);
-
-    // 4. verifyRelaunchStarted marks relaunch-blocked cleanly if both explorer-cmd and node-worker miss ACK
-    const blockedSpawns = [];
-    const blockedSched = scheduleRelaunchWithDebugPort({
-      dataDir: stdDataDir,
-      home: root,
-      platform: 'win32',
-      env,
-      spawnProcess(cmd, args, opts) { blockedSpawns.push({ cmd, args, opts }); return { unref() {} }; }
-    });
-    const blockedRes = await verifyRelaunchStarted(blockedSched, {
-      dataDir: stdDataDir,
-      waitForAck: async () => null
-    });
-    assert.equal(blockedRes.scheduled, false);
-    assert.equal(blockedRes.confirmed, false);
-    assert.equal(blockedRes.manualRestartRequired, true);
-    assert.equal(blockedRes.reason, 'relaunch-blocked');
-    assert.equal(blockedSpawns.length, 2);
-    assert.equal(existsSync(blockedSched.jobPath), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
 });
 

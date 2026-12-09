@@ -8,8 +8,7 @@ import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
 import { createExchangeRateStore } from '../../lib/pricing.mjs';
-import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, recordProxyReady, resetProxyAutoRelaunchCircuit, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
-import { checkProxyPortOpen, destroyProxyPools, inspectProxyRuntime } from '../../lib/proxy.mjs';
+import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 import { checkForUpdates } from '../../lib/updates.mjs';
 import { startUpdate, updateStatus } from '../../lib/update-manager.mjs';
@@ -21,7 +20,7 @@ const isDirectRun = (() => {
   const norm = p => {
     let resolved = p;
     try { resolved = realpathSync(p); } catch {}
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    return resolved;
   };
   return norm(fileURLToPath(import.meta.url)) === norm(process.argv[1]);
 })();
@@ -38,60 +37,19 @@ if (isDirectRun) {
   let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false;
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
     dataDir: paths.data,
-    home: paths.home,
-    checkPort: checkProxyPortOpen
+    home: paths.home
   });
-  // Cold-start proxy auto-relaunch (non-TUN mode): runs locally before renderer/network mount,
-  // with short retries if the local proxy client is still starting up on boot.
-  const proxyRetryTimers = [];
-  let deferredProxyAfterDebugPort = false;
-  let bootProxyLastReason = '';
-  const needsBootProxyRelaunch = runtime =>
-    Boolean(runtime?.configured && (runtime.reason === 'not-applied' || (!runtime.managedByPowertools && runtime.reason === 'config-changed')));
-  const attemptBootProxy = async (attempt = 0) => {
-    if (remoteSsh || relaunchCoordinator.isScheduled()) return;
-    const cur = settings.get();
-    const runtime = inspectProxyRuntime(cur, process.env);
-    if (cur.enabled === false || !needsBootProxyRelaunch(runtime)) return;
-    const res = await relaunchCoordinator.attemptProxy({
-      enabled: cur.enabled !== false,
-      proxyEnabled: cur.proxyEnabled,
-      proxyUrl: cur.proxyUrl,
-      runtimeProxyReason: runtime.reason,
-      runtimeProxyManaged: runtime.managedByPowertools
-    }).catch(() => null);
-    if (res?.reason && res.reason !== 'probe-in-flight') bootProxyLastReason = res.reason;
-    if (res?.reason === 'proxy-unreachable' && attempt < 2 && !relaunchCoordinator.isScheduled()) {
-      const t = setTimeout(() => { void attemptBootProxy(attempt + 1); }, attempt === 0 ? 4000 : 10000);
-      t.unref?.();
-      proxyRetryTimers.push(t);
-    }
-  };
   const scheduleHealLaunchers = () => {
     if (shortcutsHealed) return;
     shortcutsHealed = true;
     const run = () => {
       if (settings.get().enabled === false) return;
       if (relaunchCoordinator.isScheduled()) return;
-      if (relaunchCoordinator.isProxyProbeInFlight()) {
-        const waitTimer = setTimeout(run, 250);
-        waitTimer.unref?.();
-        return;
-      }
       try { configureLaunchers({ home: paths.home, dataDir: paths.data }); } catch {}
     };
     const t = setTimeout(run, 0);
     t.unref?.();
   };
-  if (!remoteSsh) {
-    const bootSettings = settings.get();
-    const bootProxy = inspectProxyRuntime(bootSettings, process.env);
-    if (bootProxy.reason === 'active') {
-      try { recordProxyReady({ dataDir: paths.data }); } catch {}
-    } else if (bootSettings.enabled !== false && needsBootProxyRelaunch(bootProxy)) {
-      void attemptBootProxy(0);
-    }
-  }
   const stop = startNativeIntegration({
     parseSessionData,
     settings,
@@ -104,25 +62,8 @@ if (isDirectRun) {
       const wasConnected = everConnectedDebugPort;
       everConnectedDebugPort = true;
       missingPortPolls = 0;
-      const cur = !remoteSsh ? settings.get() : null;
-      const runtime = cur ? inspectProxyRuntime(cur, process.env) : null;
-      const needsProxy = Boolean(runtime && needsBootProxyRelaunch(runtime));
       if (!wasConnected) {
-        try { recordDebugPortReady({ dataDir: paths.data, preserveBlocked: needsProxy }); } catch {}
-      }
-      if (
-        !remoteSsh &&
-        !deferredProxyAfterDebugPort &&
-        !relaunchCoordinator.isScheduled() &&
-        bootProxyLastReason !== 'relaunch-blocked' &&
-        bootProxyLastReason !== 'circuit-open' &&
-        cur?.enabled !== false &&
-        needsProxy
-      ) {
-        deferredProxyAfterDebugPort = true;
-        const t = setTimeout(() => { void attemptBootProxy(0); }, 0);
-        t.unref?.();
-        proxyRetryTimers.push(t);
+        try { recordDebugPortReady({ dataDir: paths.data }); } catch {}
       }
     },
     onMissingDebugPort() {
@@ -137,7 +78,7 @@ if (isDirectRun) {
             enabled: current.enabled !== false,
             macAutoRelaunch: current.macAutoRelaunch !== false
           });
-          if (autoRes.relaunched || autoRes.reason === 'already-attempted-session' || autoRes.reason === 'cooldown' || autoRes.reason === 'deferred-for-proxy-probe') return;
+          if (autoRes.relaunched || autoRes.reason === 'already-attempted-session' || autoRes.reason === 'cooldown') return;
         }
         maybePromptPostUpdateRelaunch({
           dataDir: paths.data,
@@ -166,13 +107,11 @@ if (isDirectRun) {
         officePreview: !remoteSsh && current.enabled !== false && current.officePreview === true,
         mode: remoteSsh ? 'ssh-remote' : 'local',
         manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home }),
-        proxy: remoteSsh ? null : inspectProxyRuntime(current, process.env),
         update: await updateStatus(paths.home, version)
       };
     },
     onRelaunch: async () => {
       if (remoteSsh) return { scheduled: false, reason: 'ssh-remote' };
-      try { resetProxyAutoRelaunchCircuit(paths.data); } catch {}
       const scheduled = scheduleRelaunchWithDebugPort({ dataDir: paths.data, home: paths.home });
       return verifyRelaunchStarted(scheduled, { dataDir: paths.data });
     },
@@ -198,7 +137,6 @@ if (isDirectRun) {
     try {
       await stop(opts);
     } finally {
-      destroyProxyPools();
       await flushPendingAnalyticsWrites({ timeoutMs: 2000 });
     }
   };

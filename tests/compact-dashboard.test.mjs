@@ -110,13 +110,10 @@ test('dashboard RPC negotiates compactRows cleanly, preserves legacy plain rows,
   const host = startNativeIntegration({
     dataDir: app, portFile, platform: process.platform,
     env: { ANTIGRAVITY_USER_DATA_DIR: app, ANTIGRAVITY_APP_DATA_DIR: app, HOME: app, USERPROFILE: app },
-    wsl: false,
     settings: { get: () => ({ enabled: true, includeCliUsage: false, includeSafetyMonitor: false }) },
     parseSessionData: () => ({}),
-    remoteTelemetry: {
-      resolveConnection: hostName => ({ host: hostName, configFile: '' }),
-      async dashboard() { return { requests, errors, days: [{ day: '2026-12-05', requests: sampleCount }] }; },
-      async close() {}
+    usageSync: {
+      mergedDashboard: () => ({ requests, errors, days: [{ day: '2026-12-05', requests: sampleCount }] })
     },
     onStatus() {},
     discover: async () => [],
@@ -130,7 +127,7 @@ test('dashboard RPC negotiates compactRows cleanly, preserves legacy plain rows,
         }
         if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
         if (method === 'Runtime.evaluate' && params.expression.includes('const isHub=')) {
-          return { result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'compact-box' } } };
+          return { result: { value: { isHub: true, sshKind: '', sshHost: '' } } };
         }
         if (method === 'Runtime.evaluate' && params.expression.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
           vm.runInNewContext(params.expression, {

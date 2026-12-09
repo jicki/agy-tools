@@ -24,7 +24,6 @@ import {
   SETTINGS_EXPORT_SCHEMA_VERSION,
   SETTINGS_IMPORT_MAX_BYTES,
   SIDEBAR_BEAM_STYLES,
-  stripProxyUrlCredentials,
   SUPPORTED_LANGUAGES,
   THINKING_DISPLAY_MODES,
   THINKING_TRANSLATE_ENGINES,
@@ -173,16 +172,6 @@ test('settings persist, merge safely, and reject unknown options without changin
     assert.equal(store.get().hideClaudeQuota, true);
     assert.equal(store.get().autoSwitchAccount, true);
     store.set({ multiAccount: false, accountSwitcher: true, accountViewMode: 'list', accountQuotaWindow: '5h', hideClaudeQuota: false, autoSwitchAccount: false });
-    assert.equal(store.get().proxyEnabled, false);
-    assert.equal(store.get().proxyUrl, '');
-    assert.equal(store.get().proxyBypass, 'localhost,127.0.0.1,::1');
-    assert.equal(store.get().proxyForceHttp1, false);
-    store.set({ proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897/', proxyBypass: '192.168.0.0/16', proxyForceHttp1: true });
-    assert.equal(store.get().proxyEnabled, true);
-    assert.equal(store.get().proxyUrl, 'http://127.0.0.1:7897');
-    assert.equal(store.get().proxyBypass, 'localhost,127.0.0.1,::1,192.168.0.0/16');
-    assert.equal(store.get().proxyForceHttp1, true);
-    store.set({ proxyEnabled: false, proxyUrl: '', proxyBypass: 'localhost,127.0.0.1,::1', proxyForceHttp1: false });
     assert.equal(store.get().sidebarProjectLimit, 0);
     store.set({ sidebarProjectLimit: 3 }); assert.equal(store.get().sidebarProjectLimit, 3);
     store.set({ sidebarProjectLimit: -1 }); assert.equal(store.get().sidebarProjectLimit, -1);
@@ -297,15 +286,7 @@ test('all thirteen locale tags and POSIX locale names persist across settings st
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
-test('stripProxyUrlCredentials and exportSettingsPayload strip proxy auth and exclude non-portable keys (Issue #88)', () => {
-  assert.deepEqual(stripProxyUrlCredentials('http://user:pass@127.0.0.1:7897'), { url: 'http://127.0.0.1:7897', stripped: true });
-  assert.deepEqual(stripProxyUrlCredentials('socks5://alice:s3cr3t@[::1]:1080'), { url: 'socks5://[::1]:1080', stripped: true });
-  assert.deepEqual(stripProxyUrlCredentials('http://onlyuser@127.0.0.1:7890/'), { url: 'http://127.0.0.1:7890', stripped: true });
-  assert.deepEqual(stripProxyUrlCredentials('http://:onlypass@127.0.0.1:7890'), { url: 'http://127.0.0.1:7890', stripped: true });
-  assert.deepEqual(stripProxyUrlCredentials('http://127.0.0.1:7897'), { url: 'http://127.0.0.1:7897', stripped: false });
-  assert.deepEqual(stripProxyUrlCredentials(''), { url: '', stripped: false });
-  assert.deepEqual(stripProxyUrlCredentials('not a url'), { url: 'not a url', stripped: false });
-  assert.deepEqual(stripProxyUrlCredentials(null), { url: null, stripped: false });
+test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
 
   const exported = exportSettingsPayload({
     ...DEFAULT_SETTINGS,
@@ -314,19 +295,13 @@ test('stripProxyUrlCredentials and exportSettingsPayload strip proxy auth and ex
     autoSwitchAccount: true,
     compact: false,
     customFont: '  Maple Mono NF CN  ',
-    userBubbleColor: '#3d7a64',
-    proxyEnabled: true,
-    proxyUrl: 'http://user:secret@127.0.0.1:7897/',
-    proxyBypass: '10.0.0.0/8'
+    userBubbleColor: '#3d7a64'
   }, { pluginVersion: '2.17.0' });
 
   assert.equal(exported.format, SETTINGS_EXPORT_FORMAT);
   assert.equal(exported.schemaVersion, SETTINGS_EXPORT_SCHEMA_VERSION);
   assert.equal(exported.pluginVersion, '2.17.0');
   assert.ok(!Number.isNaN(Date.parse(exported.exportedAt)));
-  assert.equal(exported.strippedProxyAuth, true);
-  assert.equal(exported.settings.proxyUrl, 'http://127.0.0.1:7897');
-  assert.equal(exported.settings.proxyBypass, 'localhost,127.0.0.1,::1,10.0.0.0/8');
   assert.equal(exported.settings.compact, false);
   assert.equal(exported.settings.customFont, 'Maple Mono NF CN');
   assert.equal(exported.settings.userBubbleColor, '#3D7A64');
@@ -338,10 +313,7 @@ test('stripProxyUrlCredentials and exportSettingsPayload strip proxy auth and ex
     Object.keys(DEFAULT_SETTINGS).length - NON_PORTABLE_SETTING_KEYS.size
   );
 
-  // Without proxy credentials, strippedProxyAuth is false
-  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, proxyUrl: 'http://127.0.0.1:7897', sidebarRunningBeamStyle: 'pulse-outside', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60, sidebarRunningBeamSpeed: 75, tokenUnit: 'zh', currency: 'CNY', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', composerQuotaHaloTone: 'monochrome', pinOverview: true });
-  assert.equal(cleanExport.strippedProxyAuth, false);
-  assert.equal(cleanExport.settings.proxyUrl, 'http://127.0.0.1:7897');
+  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, sidebarRunningBeamStyle: 'pulse-outside', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60, sidebarRunningBeamSpeed: 75, tokenUnit: 'zh', currency: 'CNY', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', composerQuotaHaloTone: 'monochrome', pinOverview: true });
   assert.equal(cleanExport.settings.sidebarRunningBeamStyle, 'pulse-outside');
   assert.equal(cleanExport.settings.composerWorkingBeamSpeed, 150);
   assert.equal(cleanExport.settings.composerWorkingBeamThickness, 60);
@@ -387,8 +359,8 @@ test('stripProxyUrlCredentials and exportSettingsPayload strip proxy auth and ex
   assert.deepEqual(beamBadImport.skippedKeys.sort(), ['cnyRate', 'composerIndicatorCompact', 'composerIndicatorTone', 'composerQuota', 'composerQuotaHaloTone', 'composerQuotaWindow', 'composerWorkingBeamSpeed', 'composerWorkingBeamThickness', 'currency', 'pinOverview', 'sidebarRunningBeamSpeed', 'sidebarRunningBeamStyle', 'tokenUnit']);
 });
 
-test('sanitizeImportedSettings validates envelope, strips proxy credentials, skips non-portable/unknown/invalid keys, and rejects bad payloads (Issue #88)', () => {
-  // 1. Valid JSON string with mixed valid, non-portable, unknown future, and invalid entries + proxy auth
+test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/invalid keys, and rejects bad payloads (Issue #88)', () => {
+  // 1. Valid JSON string with mixed valid, non-portable, unknown future, and invalid entries
   const rawJson = JSON.stringify({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
@@ -401,8 +373,6 @@ test('sanitizeImportedSettings validates envelope, strips proxy credentials, ski
       language: 'ja',
       customFont: '  Fira Code  ',
       userBubbleColor: '#1a2b3c',
-      proxyUrl: 'socks5://bob:hunter2@127.0.0.1:1080',
-      proxyBypass: '192.168.1.0/24',
       futureSettingV99: 'hello',
       compactInvalidType: 123,
       customFontWeight: 999,
@@ -410,16 +380,13 @@ test('sanitizeImportedSettings validates envelope, strips proxy credentials, ski
     }
   });
   const res = sanitizeImportedSettings(rawJson);
-  assert.equal(res.strippedProxyAuth, true);
-  assert.equal(res.appliedCount, 6);
-  assert.deepEqual(res.importedKeys.sort(), ['compact', 'customFont', 'language', 'proxyBypass', 'proxyUrl', 'userBubbleColor']);
+  assert.equal(res.appliedCount, 4);
+  assert.deepEqual(res.importedKeys.sort(), ['compact', 'customFont', 'language', 'userBubbleColor']);
   assert.deepEqual(res.patch, {
     compact: false,
     language: 'ja',
     customFont: 'Fira Code',
-    userBubbleColor: '#1A2B3C',
-    proxyUrl: 'socks5://127.0.0.1:1080',
-    proxyBypass: 'localhost,127.0.0.1,::1,192.168.1.0/24'
+    userBubbleColor: '#1A2B3C'
   });
   assert.deepEqual(res.skippedKeys.sort(), [
     'autoSwitchAccount',
@@ -431,20 +398,19 @@ test('sanitizeImportedSettings validates envelope, strips proxy credentials, ski
     'userBubbleStrength'
   ]);
 
-  // 2. Plain object input also accepted; invalid proxyUrl with creds is skipped and does not falsely set strippedProxyAuth
+  // 2. Plain object input also accepted; invalid values are skipped
   const objRes = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
     settings: {
       timing: false,
-      proxyUrl: 'ftp://user:pass@127.0.0.1:21'
+      customFontWeight: 999
     }
   });
   assert.deepEqual(objRes.patch, { timing: false });
   assert.equal(objRes.appliedCount, 1);
   assert.deepEqual(objRes.importedKeys, ['timing']);
-  assert.deepEqual(objRes.skippedKeys, ['proxyUrl']);
-  assert.equal(objRes.strippedProxyAuth, false);
+  assert.deepEqual(objRes.skippedKeys, ['customFontWeight']);
 
   // 3. Reject malformed, wrong format, unsupported schemaVersion, missing settings, empty/non-applicable settings, arrays, and oversized payloads with structured error codes
   for (const [bad, expectedCode] of [
@@ -481,7 +447,7 @@ test('sanitizeImportedSettings validates envelope, strips proxy credentials, ski
   }
 });
 
-test('native-host settings.export and settings.import RPCs strip proxy credentials, protect local-only keys, and persist atomically (Issue #88)', async () => {
+test('native-host settings.export and settings.import RPCs protect local-only keys, and persist atomically (Issue #88)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-settings-rpc-'));
   const dataDir = join(dir, 'data');
   mkdirSync(dataDir, { recursive: true });
@@ -501,8 +467,6 @@ test('native-host settings.export and settings.import RPCs strip proxy credentia
       autoSwitchAccount: true,
       compact: false,
       customFont: 'JetBrains Mono',
-      proxyEnabled: true,
-      proxyUrl: 'http://alice:topsecret@127.0.0.1:7897',
       language: 'en'
     });
 
@@ -558,14 +522,12 @@ test('native-host settings.export and settings.import RPCs strip proxy credentia
     assert.equal(exported.format, SETTINGS_EXPORT_FORMAT);
     assert.equal(exported.schemaVersion, SETTINGS_EXPORT_SCHEMA_VERSION);
     assert.ok(typeof exported.pluginVersion === 'string' && exported.pluginVersion.length > 0);
-    assert.equal(exported.strippedProxyAuth, true);
-    assert.equal(exported.settings.proxyUrl, 'http://127.0.0.1:7897');
     assert.equal(exported.settings.customFont, 'JetBrains Mono');
     assert.equal(Object.hasOwn(exported.settings, 'enabled'), false);
     assert.equal(Object.hasOwn(exported.settings, 'multiAccount'), false);
     assert.equal(Object.hasOwn(exported.settings, 'autoSwitchAccount'), false);
 
-    // 2. settings.import applies portable keys atomically, strips proxy auth, preserves local enabled/multiAccount/autoSwitchAccount
+    // 2. settings.import applies portable keys atomically, preserves local enabled/multiAccount/autoSwitchAccount
     const imported = await rpc(2, {
       method: 'settings.import',
       payload: JSON.stringify({
@@ -578,15 +540,13 @@ test('native-host settings.export and settings.import RPCs strip proxy credentia
           compact: true,
           customFont: 'Maple Mono',
           language: 'fr',
-          proxyUrl: 'http://bob:pw@127.0.0.1:8888',
           unknownFutureFlag: true
         }
       })
     });
     assert.equal(imported.error, undefined);
-    assert.equal(imported.appliedCount, 4);
-    assert.deepEqual(imported.importedKeys.sort(), ['compact', 'customFont', 'language', 'proxyUrl']);
-    assert.equal(imported.strippedProxyAuth, true);
+    assert.equal(imported.appliedCount, 3);
+    assert.deepEqual(imported.importedKeys.sort(), ['compact', 'customFont', 'language']);
     assert.deepEqual(imported.skippedKeys.sort(), ['autoSwitchAccount', 'enabled', 'multiAccount', 'unknownFutureFlag']);
     assert.equal(imported.settings.enabled, true);
     assert.equal(imported.settings.multiAccount, true);
@@ -594,13 +554,11 @@ test('native-host settings.export and settings.import RPCs strip proxy credentia
     assert.equal(imported.settings.compact, true);
     assert.equal(imported.settings.customFont, 'Maple Mono');
     assert.equal(imported.settings.language, 'fr');
-    assert.equal(imported.settings.proxyUrl, 'http://127.0.0.1:8888');
 
     // Verify atomic persistence on disk
     const persisted = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
     assert.equal(persisted.customFont, 'Maple Mono');
     assert.equal(persisted.language, 'fr');
-    assert.equal(persisted.proxyUrl, 'http://127.0.0.1:8888');
     assert.equal(persisted.multiAccount, true);
 
     // 3. Invalid import payload and zero-applicable-settings payload return structured errorCode and leave disk untouched
@@ -958,95 +916,6 @@ test('Issue #135 pasteCollapse settings default safely, clamp finite thresholds 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('PR #155 native-host proxy.detect RPC returns detected proxies locally and SSH_UNSUPPORTED on SSH remote windows', async () => {
-  const runRpcCase = async ({ sshHost = '' }) => {
-    const dir = mkdtempSync(join(tmpdir(), 'agy-proxy-detect-rpc-'));
-    const portFile = join(dir, 'DevToolsActivePort');
-    writeFileSync(portFile, '9222\n/devtools/browser/test\n');
-    const origFetch = globalThis.fetch;
-    let detectCalls = 0;
-    const replies = new Map();
-    let emitEvent = null;
-    try {
-      globalThis.fetch = async url => {
-        if (String(url).includes('/json/list')) {
-          return {
-            ok: true,
-            json: async () => [{
-              id: 'hub-1',
-              type: 'page',
-              title: sshHost ? `Antigravity (SSH: ${sshHost})` : 'Antigravity',
-              url: 'https://127.0.0.1:44444/c/conv-1',
-              webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/hub-1'
-            }]
-          };
-        }
-        throw new Error(`unexpected fetch ${url}`);
-      };
-      const stop = startNativeIntegration({
-        parseSessionData: () => ({ conversationId: 'conv-1', requests: [], turns: [], contextWindow: {}, telemetry: {} }),
-        portFile,
-        dataDir: dir,
-        onStatus: () => {},
-        wsl: false,
-        discover: async () => [],
-        detectProxies: async () => {
-          detectCalls++;
-          return {
-            ok: true,
-            candidates: [{ url: 'http://127.0.0.1:7897', protocol: 'http', host: '127.0.0.1', port: 7897, source: 'system', verified: true, needsAuth: false, latencyMs: 42 }],
-            recommended: { url: 'http://127.0.0.1:7897', protocol: 'http', host: '127.0.0.1', port: 7897, source: 'system', verified: true, needsAuth: false, latencyMs: 42 }
-          };
-        },
-        connect: async () => ({
-          socket: { addEventListener() {}, close() {} },
-          onEvent(fn) { emitEvent = fn; },
-          async send(method, params = {}) {
-            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
-            if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
-            if (method === 'Runtime.evaluate' && String(params.expression || '').includes('navigator.userAgent')) {
-              return { result: { value: { ua: 'Antigravity/2.33.0', isHub: true, sshKind: sshHost ? 'ssh' : '', sshHost, title: sshHost ? `Antigravity (SSH: ${sshHost})` : 'Antigravity' } } };
-            }
-            if (method === 'Runtime.evaluate' && String(params.expression || '').includes('__agyPowertoolsReceive')) {
-              const m = String(params.expression).match(/__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
-              if (m) replies.set(Number(m[1]), JSON.parse(m[2]));
-            }
-            return { result: { value: true } };
-          }
-        })
-      });
-      try {
-        await stop.ready;
-        await emitEvent({
-          method: 'Runtime.executionContextCreated',
-          params: { context: { id: 10, origin: 'https://127.0.0.1:44444', auxData: { isDefault: true, frameId: 'frame-1' } } }
-        });
-        await emitEvent({
-          method: 'Runtime.bindingCalled',
-          params: { name: '__agyPowertoolsHost', executionContextId: 10, payload: JSON.stringify({ id: 1, method: 'proxy.detect' }) }
-        });
-      } finally {
-        await stop();
-      }
-      return { reply: replies.get(1), detectCalls };
-    } finally {
-      globalThis.fetch = origFetch;
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
-  const localRes = await runRpcCase({ sshHost: '' });
-  assert.equal(localRes.detectCalls, 1);
-  assert.equal(localRes.reply.ok, true);
-  assert.equal(localRes.reply.recommended.url, 'http://127.0.0.1:7897');
-  assert.equal(localRes.reply.candidates.length, 1);
-
-  const sshRes = await runRpcCase({ sshHost: 'prod-box' });
-  assert.equal(sshRes.detectCalls, 0);
-  assert.deepEqual(sshRes.reply, { ok: false, code: 'SSH_UNSUPPORTED' });
-  assert.equal(/[\u4e00-\u9fff]/.test(JSON.stringify(sshRes.reply)), false);
 });
 
 test('External subagent settings default safely, validate externalCodexEffort and externalCodexServiceTier, strip legacy collab/effort/review keys, and stay non-portable', () => {

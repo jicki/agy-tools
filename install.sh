@@ -4,10 +4,8 @@ agy_root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 agy_mode=install
 if [ "${1-}" = '--uninstall' ]; then agy_mode=uninstall; shift; fi
 agy_runtime=''
-case "$(uname -s)" in
-  Darwin) agy_embedded="${ANTIGRAVITY_USER_DATA_DIR:-$HOME/Library/Application Support/Antigravity}/bin/agy-node" ;;
-  *) agy_embedded="${ANTIGRAVITY_USER_DATA_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/Antigravity}/bin/agy-node" ;;
-esac
+if [ "$(uname -s)" != Darwin ]; then printf '%s\n' 'agy-tools only supports macOS.' >&2; exit 1; fi
+agy_embedded="${ANTIGRAVITY_USER_DATA_DIR:-$HOME/Library/Application Support/Antigravity}/bin/agy-node"
 if command -v node >/dev/null 2>&1; then
   if [ "$(node -p "Number(process.versions.node.split('.')[0])>22||(Number(process.versions.node.split('.')[0])===22&&Number(process.versions.node.split('.')[1])>=13)" 2>/dev/null)" = true ]; then agy_runtime=$(command -v node); fi
 fi

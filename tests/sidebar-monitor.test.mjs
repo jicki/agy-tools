@@ -1433,8 +1433,6 @@ test('Settings panel renders sidebar running beam palette, hide-spinner toggle, 
   const panelStyleEl = document.head.children.find(el => el.dataset?.agyPanelStyle !== undefined);
   assert.ok(panelStyleEl);
   assert.match(panelStyleEl.textContent, /\.pt-bubble-panel\{padding:12px 12px 14px;/);
-  assert.match(panelStyleEl.textContent, /\.pt-proxy-banner\{padding:10px 12px;/);
-  assert.doesNotMatch(panelStyleEl.textContent, /\.pt-proxy-banner\{[^}]*border-top:/);
   assert.match(panelStyleEl.textContent, /\.pt-proxy-fields\{padding:12px 12px 14px;/);
   assert.doesNotMatch(panelStyleEl.textContent, /\.pt-proxy-fields\{[^}]*border-top:/);
   assert.match(panelStyleEl.textContent, /\.pt-release-notes\{margin:0;padding:4px 12px 14px;/);
