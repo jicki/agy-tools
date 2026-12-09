@@ -5,7 +5,6 @@ import vm from 'node:vm';
 import { resolveCurrentAccount } from '../lib/account-helpers.mjs';
 import { getLocalePack } from '../lib/locales/index.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
-import { findComposerPasteTarget } from '../lib/native-composer-drop.mjs';
 import { sendHostReply } from '../lib/native-host.mjs';
 
 const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
@@ -29,7 +28,7 @@ function page(ready = false) {
     querySelector() { return null; }
   };
   const context = vm.createContext({
-    document, location: { pathname: '/' }, AbortController, findComposerPasteTarget,
+    document, location: { pathname: '/' }, AbortController,
     React: { createElement() { return {}; } }, ReactDOM: { createRoot() { throw new Error('No DOM roots expected'); } }, HC() {},
     __agyNativeAdapter: { wrap() {} }, __agyAccounts: { resolveCurrentAccount },
     MutationObserver: class { observe() {} disconnect() {} },
@@ -105,7 +104,7 @@ test('本地字体保存后立即应用，清空、总开关和卸载均恢复�
   assert.match(densityCss, /html\[data-agy-custom-weight\] body\{--font-weight-light:var\(--agy-fw-light\)!important;.*--font-weight-medium:var\(--agy-fw-medium\)!important;.*--font-weight-semibold:var\(--agy-fw-semibold\)!important;.*--font-weight-bold:var\(--agy-fw-bold\)!important\}/);
   assert.match(densityCss, /html\[data-agy-custom-weight\] :where\(\.font-medium\)\{font-weight:var\(--agy-fw-medium\)\}/);
   assert.match(densityCss, /html\[data-agy-custom-font\] body\{[^}]*font-variation-settings:normal!important/);
-  for (const rel of ['../lib/native-panels.js', '../lib/native-sidebar-monitor.js']) {
+  for (const rel of ['../lib/native-panels.js']) {
     const cssSrc = readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.equal(/font-weight:(?:400|500|600)(?=[;}!])/.test(cssSrc), false, `${rel} should route CSS font-weight through --agy-fw-* vars`);
   }
@@ -482,21 +481,16 @@ test('Powertools sidebar entry and running group mount into sidebar-navigation-i
   p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
   p.context.__agyNativeAdapter.installPage = () => true;
   p.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, dispose() {} });
-  p.context.__agySidebarMonitor = () => ({
-    sync() {},
-    RunningGroup() { return null; },
-    dispose() {}
-  });
   p.document.querySelector = sel => {
     if (sel === 'a[href="/customizations"]') return custLink;
     if (sel === '[data-testid="sidebar-navigation-items"]' && navIdentified) return navContainer;
     return null;
   };
-  p.context.__agyInitialSettings = { enabled: true, sidebarRunningGroup: true };
+  p.context.__agyInitialSettings = { enabled: true };
   vm.runInContext(source, p.context);
   assert.deepEqual(
     children.map(c => c.id || c.dataset?.agyPowertoolsRoot),
-    ['new-chat', 'management', 'sidebar-running-group']
+    ['new-chat', 'management']
   );
 
   // Antigravity 2.38.0 wraps a[href="/customizations"] inside a horizontal div.group/plugin-row
@@ -520,7 +514,7 @@ test('Powertools sidebar entry and running group mount into sidebar-navigation-i
   assert.deepEqual(rowChildren.map(c => c.id), ['cust', 'plugin-extra-btn']);
   assert.deepEqual(
     children.map(c => c.id || c.dataset?.agyPowertoolsRoot),
-    ['new-chat', 'plugin-row', 'management', 'sidebar-running-group']
+    ['new-chat', 'plugin-row', 'management']
   );
 
   navIdentified = false;
@@ -532,7 +526,6 @@ test('Powertools sidebar entry and running group mount into sidebar-navigation-i
 
   p.context.__agyPowertools.dispose();
   assert.equal(children.find(c => c.dataset?.agyPowertoolsRoot === 'management')?.isConnected, false);
-  assert.equal(children.find(c => c.dataset?.agyPowertoolsRoot === 'sidebar-running-group')?.isConnected, false);
 });
 
 test('native-bindings resolves 2.34.0 notification hook without type:"add" and stays optional when absent', () => {
@@ -814,7 +807,7 @@ test('dashboard loads read the cache and manual quota refreshes share a 30-secon
   assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, { forceRefresh: true }]);
 });
 
-test('userBubbleStrength updates CSS variables and readable foreground contrast, and worked-for merges split/sibling triggers without duplicates or middle dots', async () => {
+test('worked-for merges split/sibling triggers without duplicates or middle dots', async () => {
   const p = page(true);
   const styleProps = new Map();
   p.document.documentElement.style = {
@@ -871,8 +864,7 @@ test('userBubbleStrength updates CSS variables and readable foreground contrast,
     queueMicrotask(() => {
       if (req.method === 'settings.get') {
         p.context.__agyPowertoolsReceive(req.id, {
-          enabled: true, timing: true, userBubbleTint: true,
-          userBubblePreset: 'custom', userBubbleColor: '#173E76', userBubbleStrength: 100, language: 'zh-CN'
+          enabled: true, timing: true, language: 'zh-CN'
         });
       } else if (req.method === 'state') {
         p.context.__agyPowertoolsReceive(req.id, {
@@ -886,22 +878,10 @@ test('userBubbleStrength updates CSS variables and readable foreground contrast,
     });
   };
   p.context.__agyInitialSettings = {
-    enabled: true, timing: true, userBubbleTint: true,
-    userBubblePreset: 'custom', userBubbleColor: '#173E76', userBubbleStrength: 100, language: 'zh-CN'
+    enabled: true, timing: true, language: 'zh-CN'
   };
   vm.runInContext(source, p.context);
   await new Promise(r => setTimeout(r, 30));
-
-  // Verify Issue #27 solid tint + readable contrast foreground
-  assert.equal(styleProps.get('--agy-bubble-tint'), '#173E76');
-  assert.equal(styleProps.get('--agy-bubble-bg'), '100%');
-  assert.equal(styleProps.get('--agy-bubble-border'), '100%');
-  assert.equal(styleProps.get('--agy-bubble-fg'), '#ffffff');
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-user-bubble'), true);
-  assert.ok(p.nodes.some(node => String(node?.textContent || '').includes(
-    'html[data-agy-user-bubble] body[data-agy-theme] [data-testid="user-input-step"] [data-testid="user-message-bubble"]{box-shadow:var(--glass-shadow,none)!important}'
-  )));
-  assert.equal(p.document.documentElement.hasAttribute('data-agy-bubble-fg'), true);
 
   // Verify Issue #29 in-place merge without duplicate row or middle dots
   assert.equal(mainSpan.textContent, '用时 8分28秒 4 条进度');
@@ -1007,251 +987,6 @@ test('titlebarQuickPanel mounts left of titlebar-more-actions, falls back to ove
   fallback.p.context.__agyPowertools.dispose();
 });
 
-test('composerWorkingBeam cross-fades with ComposerQuotaHalo when active and stays idle/unmounted cleanly', async () => {
-  const p = page(true);
-  const renderedTrees = [];
-  let unmounted = 0;
-  const card = {
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    getBoundingClientRect() { return { width: 640, height: 104 }; },
-    insertBefore(node, before) {
-      const idx = this.children.indexOf(node);
-      if (idx >= 0) this.children.splice(idx, 1);
-      node.isConnected = true;
-      if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
-      else this.children.push(node);
-      this.firstChild = this.children[0] || null;
-      for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
-    }
-  };
-  const model = {
-    isConnected: true,
-    textContent: 'Gemini 4 Neon',
-    parentElement: { children: [], insertBefore() {} },
-    nextSibling: null,
-    closest: sel => sel === '.surface-composer-card' ? card : null
-  };
-  p.context.getComputedStyle = el => el === card ? { borderRadius: '20px', display: 'flex' } : { display: 'flex', color: 'rgb(66, 133, 244)' };
-  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
-  p.context.React.Fragment = 'fragment';
-  p.context.React.useRef = init => ({ current: init });
-  p.context.React.useId = () => ':r1:';
-  p.context.React.useState = init => [typeof init === 'function' ? init() : init, () => {}];
-  p.context.React.useEffect = fn => { fn(); };
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) {
-          if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree);
-        },
-        unmount() { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') unmounted++; }
-      };
-    }
-  };
-  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [model] : [];
-  let execStatus = 1;
-  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-beam-1';
-  p.context.__agyNativeAdapter.executionState = cid => cid === 'conv-beam-1' ? { conversationId: cid, status: execStatus, notFullyIdle: false } : null;
-  p.context.__agyNativeAdapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.72 }] }] }
-    })
-  });
-  let currentSettings = { enabled: true, composerQuotaHalo: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'aurora' };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.set') {
-        currentSettings = { ...currentSettings, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, currentSettings);
-      } else if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, currentSettings);
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, {});
-      }
-    });
-  };
-  let capturedPanelsEnv = null;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => {
-    capturedPanelsEnv = env;
-    return { Page: () => null, Sidebar: () => null, dispose() {} };
-  };
-  p.context.__agyInitialSettings = { ...currentSettings };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-
-  const renderNode = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderNode);
-    if (typeof node.type === 'function') {
-      const states = [];
-      let idx = 0;
-      const prevState = p.context.React.useState;
-      const prevEffect = p.context.React.useEffect;
-      p.context.React.useState = init => {
-        const i = idx++;
-        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-        return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
-      };
-      p.context.React.useEffect = fn => { fn(); };
-      try {
-        let out = node.type({ ...node.props, children: node.children });
-        idx = 0;
-        p.context.React.useEffect = () => {};
-        out = node.type({ ...node.props, children: node.children });
-        return renderNode(out);
-      } finally {
-        p.context.React.useState = prevState;
-        p.context.React.useEffect = prevEffect;
-      }
-    }
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderNode) };
-  };
-  const findById = (node, id) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
-    if (node.props?.['data-testid'] === id) return node;
-    return findById(node.children, id);
-  };
-
-  assert.ok(renderedTrees.length >= 1);
-  // 1. Idle state: quota halo full brightness (not dimmed), working beam inactive
-  const idleTree = renderNode(renderedTrees.at(-1));
-  const idleQuota = findById(idleTree, 'agy-composer-quota-halo');
-  const idleBeam = findById(idleTree, 'agy-composer-working-beam');
-  assert.ok(idleQuota);
-  assert.equal(idleQuota.props['data-dimmed'], undefined);
-  assert.ok(idleBeam);
-  assert.equal(idleBeam.props['data-active'], 'false');
-  assert.equal(idleBeam.props['data-palette'], 'aurora');
-  assert.equal(idleQuota.props.preserveAspectRatio, 'none');
-
-  // 2. Preview toggle forces beam active and completely hides quota halo even while idle
-  assert.equal(source.includes('.agy-quota-halo-svg[data-dimmed=true]{opacity:0}'), true);
-  capturedPanelsEnv.setBeamPreview(true);
-  const previewTree = renderNode(renderedTrees.at(-1));
-  assert.equal(findById(previewTree, 'agy-composer-quota-halo').props['data-dimmed'], 'true');
-  assert.equal(findById(previewTree, 'agy-composer-working-beam').props['data-active'], 'true');
-  capturedPanelsEnv.setBeamPreview(false);
-  assert.equal(findById(renderNode(renderedTrees.at(-1)), 'agy-composer-working-beam').props['data-active'], 'false');
-
-  // 3. Running state: Plan A cross-fade hides quota halo and activates beam
-  execStatus = 2;
-  const activeTree = renderNode(renderedTrees.at(-1));
-  const activeQuota = findById(activeTree, 'agy-composer-quota-halo');
-  const activeBeam = findById(activeTree, 'agy-composer-working-beam');
-  assert.equal(activeQuota.props['data-dimmed'], 'true');
-  assert.equal(activeBeam.props['data-active'], 'true');
-  assert.equal(activeBeam.props['data-speed'], '100');
-  assert.equal(activeBeam.props['data-thickness'], '100');
-  assert.equal(activeBeam.props.style, undefined);
-
-  // 4. Issue #127 Part A: composerWorkingBeamSpeed updates live via haloSig and SVG fallback uses --agy-beam-speed CSS var
-  const beforeSpeedRenders = renderedTrees.length;
-  await capturedPanelsEnv.change({ composerWorkingBeamSpeed: 175 });
-  assert.ok(renderedTrees.length > beforeSpeedRenders, 'haloSig must re-render when composerWorkingBeamSpeed changes');
-  assert.equal(findById(renderNode(renderedTrees.at(-1)), 'agy-composer-working-beam').props['data-speed'], '175');
-  assert.match(source, /\.agy-beam-fallback-arc\{animation:agy-beam-dash calc\(2\.8s \/ var\(--agy-beam-speed,1\)\) linear infinite\}/);
-
-  // 5. composerWorkingBeamThickness updates live via haloSig, expands canvas padding when > 100%, and drives WebGL u_thickness
-  const beforeThicknessRenders = renderedTrees.length;
-  await capturedPanelsEnv.change({ composerWorkingBeamThickness: 50 });
-  assert.ok(renderedTrees.length > beforeThicknessRenders, 'haloSig must re-render when composerWorkingBeamThickness changes');
-  const thinBeam = findById(renderNode(renderedTrees.at(-1)), 'agy-composer-working-beam');
-  assert.equal(thinBeam.props['data-thickness'], '50');
-  assert.equal(thinBeam.props.style, undefined);
-  await capturedPanelsEnv.change({ composerWorkingBeamThickness: 175 });
-  const thickBeam = findById(renderNode(renderedTrees.at(-1)), 'agy-composer-working-beam');
-  assert.equal(thickBeam.props['data-thickness'], '175');
-  assert.deepEqual({ ...thickBeam.props.style }, { inset: '-10px', width: 'calc(100% + 20px)', height: 'calc(100% + 20px)' });
-  assert.match(source, /uniform float u_thickness;/);
-  assert.match(source, /gl\.uniform1f\(loc\.thickness, thickness\);/);
-  assert.match(source, /strokeWidth: Number\(\(2 \* clampedThickness\)\.toFixed\(2\)\)/);
-
-  p.context.__agyPowertools.dispose();
-  assert.ok(unmounted >= 1);
-});
-
-test('sidebar folder drop observes setting changes, checks local Electron support, excludes SSH windows, and initializes global toast via sidebar', async () => {
-  const p = page(true);
-  const settings = { enabled: true };
-  p.context.__agyInitialSettings = settings;
-  let change, dropOpts, installs = 0;
-  const createProjectCalls = [];
-  p.context.electronNative = { getPathForFile: f => f?.mockPath || '' };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyNativeAdapter.createProjectsFromDroppedEntries = (entries, opts) => {
-    createProjectCalls.push({ entries, opts });
-    return { created: entries, existing: [], skippedFiles: 0, pinned: Boolean(opts?.pin) };
-  };
-  p.context.__agyPanels = env => { change = env.change; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-  p.context.installSidebarFolderDrop = (_document, opts) => { dropOpts = opts; installs++; };
-  p.context.__agyPowertoolsHost = raw => {
-    const { id, method, settings: patch } = JSON.parse(raw);
-    if (method === 'settings.set') Object.assign(settings, patch);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(id, { ...settings }));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(installs, 1);
-  assert.equal(dropOpts.enabled(), true);
-  assert.equal(dropOpts.pinProject(), false);
-  assert.equal(dropOpts.isSupported(), true);
-  assert.equal(dropOpts.getPathForFile({ mockPath: '/fixtures/team/app' }), '/fixtures/team/app');
-  await change({ sidebarFolderDropPin: true });
-  assert.equal(dropOpts.pinProject(), true);
-  dropOpts.createProjects([{ path: '/fixtures/team/app' }], { pin: true });
-  assert.deepEqual(createProjectCalls.at(-1)?.opts, { pin: true });
-  const styleNode = p.nodes.find(n => 'agyDensityStyle' in (n.dataset || {}));
-  assert.match(styleNode?.textContent || '', /@keyframes agy-project-drop-highlight/);
-  assert.match(styleNode?.textContent || '', /\[data-agy-project-highlight="true"\]/);
-  await change({ sidebarFolderDrop: false });
-  assert.equal(dropOpts.enabled(), false);
-  await change({ sidebarFolderDrop: true });
-  assert.equal(dropOpts.enabled(), true);
-  p.context.sshRemote = { kind: 'ssh' };
-  assert.equal(dropOpts.isSupported(), false);
-  p.context.sshRemote = { kind: 'local' };
-  assert.equal(dropOpts.isSupported(), true);
-  delete p.context.electronNative;
-  assert.equal(dropOpts.isSupported(), false);
-  p.context.__agyPowertools.dispose();
-
-  // Verify SidebarEntry initializes global toast even without a mounted conversation composer
-  const pToast = page(true);
-  const toasts = [];
-  const custLink = { isConnected: true, nextSibling: null, parentElement: { insertBefore(n) { n.isConnected = true; } } };
-  pToast.document.querySelector = sel => sel === 'a[href="/customizations"]' ? custLink : null;
-  pToast.context.electronNative = { getPathForFile: f => f?.mockPath || '' };
-  pToast.context.React = {
-    createElement: (type, props, ...children) => ({ type, props, children }),
-    useEffect: fn => { fn(); }
-  };
-  pToast.context.ReactDOM = {
-    createRoot: () => ({
-      render(tree) {
-        if (typeof tree?.type === 'function') tree.type(tree.props || {});
-      },
-      unmount() {}
-    })
-  };
-  pToast.context.um = () => payload => toasts.push(payload);
-  let sidebarDropOpts;
-  pToast.context.installSidebarFolderDrop = (_document, opts) => { sidebarDropOpts = opts; };
-  pToast.context.__agyNativeAdapter.wrap = el => el;
-  pToast.context.__agyNativeAdapter.installPage = () => true;
-  pToast.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, dispose() {} });
-  pToast.context.__agyInitialSettings = { enabled: true };
-  vm.runInContext(source, pToast.context);
-  sidebarDropOpts.notify({ title: 'Project created', message: 'demo' });
-  assert.deepEqual(toasts, [{ title: 'Project created', message: 'demo' }]);
-  pToast.context.__agyPowertools.dispose();
-});
-
 test('long-conversation mount skips redundant document style writes, skips unchanged root renders, and defers during IME/touch', async () => {
   const p = page(true);
   let styleWrites = 0;
@@ -1275,7 +1010,7 @@ test('long-conversation mount skips redundant document style writes, skips uncha
   const timers = [];
   p.context.setTimeout = (fn, delay) => { const entry = { fn, delay, cleared: false }; timers.push(entry); return entry; };
   p.context.clearTimeout = entry => { if (entry) entry.cleared = true; };
-  p.context.__agyInitialSettings = { enabled: true, userBubbleTint: true, userBubblePreset: 'ocean', userBubbleStrength: 40, messageEdit: true };
+  p.context.__agyInitialSettings = { enabled: true, customFontWeight: 500, messageEdit: true };
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
@@ -4517,7 +4252,7 @@ test('QuickPopover tracks available width and preserves its content and width du
   panels.dispose();
 });
 
-test('Issues #115/#116: muted & icon-only composer indicators, inline composer quota + 268px MD3 wavy popover, independent composerQuotaWindow, and monochrome halo', async () => {
+test('Issues #115/#116: muted & icon-only composer indicators, inline composer quota + 268px MD3 wavy popover, independent composerQuotaWindow', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-115-116';
   const renderedByKind = new Map();
@@ -4677,9 +4412,6 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
     composerIndicatorCompact: false,
     composerQuota: true,
     composerQuotaWindow: 'auto',
-    composerQuotaHalo: true,
-    composerQuotaHaloWindow: 'auto',
-    composerQuotaHaloTone: 'semantic',
     multiAccount: true,
     accountSwitcher: true,
     subagentTelemetry: true
@@ -4777,7 +4509,6 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
 
   // 1. Semantic mode: bright warning/success colors on main + subagent triggers, auto window picks lower weekly 42% (warning amber)
   let mainTree = renderTree(renderedByKind.get('ring'));
-  let haloTree = renderTree(renderedByKind.get('quota-halo'));
   assert.equal(flexRow.children.includes(rootMounts.get('ring')), true, 'main telemetry indicators stay inline inside .agy-composer-footer flex row');
   assert.match(collectText(findById(mainTree, 'agy-context-ring-trigger')), /88%/);
   assert.match(collectText(findById(mainTree, 'agy-speed-stats-trigger')), /78 tok\/s/);
@@ -4840,11 +4571,6 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
   openTabBtn.props.onClick();
   assert.deepEqual(JSON.parse(JSON.stringify(navigated)), [{ to: '/powertools' }]);
 
-  // Semantic halo uses linearGradient with amber stop
-  const semHalo = findById(haloTree, 'agy-composer-quota-halo');
-  assert.equal(semHalo.props['data-halo-tone'], 'semantic');
-  assert.ok(findAll(semHalo, n => n.type === 'linearGradient').length === 1);
-
   // Sidebar footer keeps only the native settings button (no sidebar quota strip) with zero insertBefore ping-pong
   assert.deepEqual(
     sidebarFooter.children.map(c => c.dataset?.agyPowertoolsRoot || 'settings-btn'),
@@ -4854,13 +4580,12 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
   await env.refreshState();
   assert.equal(sidebarInsertCalls, insertsBeforeStableRefresh, 'account-switcher must not ping-pong insertBefore');
 
-  // 2. Muted + Compact mode + Monochrome halo + independent composerQuotaWindow (5h) vs composerQuotaHaloWindow (weekly)
+  // 2. Muted + Compact mode + independent composerQuotaWindow (5h)
   const rendersBeforeTone = ringRenderCount;
-  await env.change({ composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuotaWindow: '5h', composerQuotaHaloWindow: 'weekly', composerQuotaHaloTone: 'monochrome' });
+  await env.change({ composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuotaWindow: '5h' });
   assert.ok(ringRenderCount > rendersBeforeTone, 'composerRingSig must re-render NativeEntry on tone/compact/window change');
 
   mainTree = renderTree(renderedByKind.get('ring'));
-  haloTree = renderTree(renderedByKind.get('quota-halo'));
 
   // Main composer triggers: muted gray (color undefined), icon-only (size: 'icon', 0 .agy-composer-label spans), composerQuotaWindow='5h' -> 88%
   for (const id of ['agy-context-ring-trigger', 'agy-speed-stats-trigger', 'agy-composer-quota-trigger']) {
@@ -4875,25 +4600,13 @@ test('Issues #115/#116: muted & icon-only composer indicators, inline composer q
   assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-percent'], '88');
   assert.equal(findAll(mainTree, n => String(n.props?.className || '').includes('agy-composer-label')).length, 0);
 
-  // Monochrome halo stays on composerQuotaHaloWindow='weekly' (42%) independently of composerQuotaWindow='5h' (88%)
-  const monoHalo = findById(haloTree, 'agy-composer-quota-halo');
-  assert.equal(monoHalo.props['data-halo-tone'], 'monochrome');
-  assert.equal(monoHalo.props['data-window'], 'weekly');
-  assert.equal(monoHalo.props['data-percent'], '42');
-  assert.equal(findAll(monoHalo, n => n.type === 'linearGradient').length, 0);
-  const strokePath = findAll(monoHalo, n => n.props?.className === 'agy-quota-halo-stroke')[0];
-  assert.equal(strokePath.props.stroke, 'color-mix(in srgb, var(--foreground) 38%, transparent)');
-
-  // Swapping windows updates each surface independently
+  // Swapping the quota window updates the composer trigger
   const rendersBeforeSwap = ringRenderCount;
-  await env.change({ composerQuotaWindow: 'weekly', composerQuotaHaloWindow: '5h' });
+  await env.change({ composerQuotaWindow: 'weekly' });
   assert.ok(ringRenderCount > rendersBeforeSwap, 'composerRingSig must re-render on composerQuotaWindow change');
   mainTree = renderTree(renderedByKind.get('ring'));
-  haloTree = renderTree(renderedByKind.get('quota-halo'));
   assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-window'], 'weekly');
   assert.equal(findById(mainTree, 'agy-composer-quota-trigger').props['data-percent'], '42');
-  assert.equal(findById(haloTree, 'agy-composer-quota-halo').props['data-window'], '5h');
-  assert.equal(findById(haloTree, 'agy-composer-quota-halo').props['data-percent'], '88');
 
   // Dual mode (composerQuotaWindow='both') merges 5h + weekly into ONE single concentric-ring button + ONE popover (方案 A1)
   const rendersBeforeBoth = ringRenderCount;
@@ -5532,11 +5245,11 @@ test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under
   };
   const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
 
-  // Render Settings -> click 'beams' category tab -> verify pinOverview sits right after keepOverviewOpen
+  // Render Settings -> click 'layout' category tab -> verify pinOverview sits right after keepOverviewOpen
   let tree = renderTree(React.createElement(panels.Settings));
-  const beamsTab = findById(tree, 'agy-settings-cat-beams');
-  assert.ok(beamsTab);
-  beamsTab.props.onClick();
+  const layoutTab = findById(tree, 'agy-settings-cat-layout');
+  assert.ok(layoutTab);
+  layoutTab.props.onClick();
 
   tree = renderTree(React.createElement(panels.Settings));
   const rows = findAll(tree, n => n.type === 'row' && typeof n.props?.['data-testid'] === 'string');
@@ -6395,607 +6108,6 @@ test('Issue #169: installThemeTooltips hides via visibility, dedupes stale popup
   ctx.__agyPowertools.dispose();
 });
 
-test('Issue #174, PR #162 & Issue #254: opt-in ComposerWorkingBeam animates under prefers-reduced-motion:reduce, throttles on visible blur, and pauses on document.hidden', async () => {
-  const p = page(true);
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, new Set()); map.get(type).add(fn); };
-  const removeFrom = (map, type, fn) => { map.get(type)?.delete(fn); };
-  p.document.hidden = false;
-  let focused = true;
-  p.document.hasFocus = () => focused;
-  const origDocAdd = p.document.addEventListener;
-  p.document.addEventListener = (type, fn, opts) => { addTo(docListeners, type, fn); origDocAdd?.(type, fn, opts); };
-  p.document.removeEventListener = (type, fn) => removeFrom(docListeners, type, fn);
-  p.context.window = {
-    addEventListener: (type, fn) => addTo(winListeners, type, fn),
-    removeEventListener: (type, fn) => removeFrom(winListeners, type, fn)
-  };
-  // Simulate OS prefers-reduced-motion: reduce (e.g. Windows visual effects disabled)
-  p.context.matchMedia = q => ({
-    matches: /prefers-reduced-motion:\s*reduce/i.test(q),
-    addEventListener() {},
-    removeEventListener() {}
-  });
-
-  const rafQueue = new Map();
-  let nextRaf = 1;
-  let cancelledRafs = 0;
-  p.context.requestAnimationFrame = cb => {
-    const id = nextRaf++;
-    rafQueue.set(id, cb);
-    return id;
-  };
-  p.context.cancelAnimationFrame = id => {
-    if (rafQueue.delete(id)) cancelledRafs++;
-  };
-
-  const phases = [];
-  const uniformLocs = new Map();
-  const mockGl = {
-    VERTEX_SHADER: 1,
-    FRAGMENT_SHADER: 2,
-    COMPILE_STATUS: 3,
-    LINK_STATUS: 4,
-    ARRAY_BUFFER: 5,
-    STATIC_DRAW: 6,
-    FLOAT: 7,
-    COLOR_BUFFER_BIT: 8,
-    TRIANGLE_STRIP: 9,
-    createShader: () => ({}),
-    shaderSource() {},
-    compileShader() {},
-    getShaderParameter: () => true,
-    deleteShader() {},
-    createProgram: () => ({}),
-    attachShader() {},
-    linkProgram() {},
-    getProgramParameter: () => true,
-    deleteProgram() {},
-    createBuffer: () => ({}),
-    bindBuffer() {},
-    bufferData() {},
-    deleteBuffer() {},
-    getAttribLocation: () => 0,
-    enableVertexAttribArray() {},
-    vertexAttribPointer() {},
-    useProgram() {},
-    getUniformLocation: (_prog, name) => { uniformLocs.set(name, name); return name; },
-    viewport() {},
-    uniform2f() {},
-    uniform1f: (loc, val) => { if (loc === 'u_phase') phases.push(val); },
-    uniform4fv() {},
-    uniform1i() {},
-    clearColor() {},
-    clear() {},
-    drawArrays() {}
-  };
-  const mockCanvas = { width: 0, height: 0, getContext: () => mockGl };
-
-  const renderedTrees = [];
-  const card = {
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    getBoundingClientRect() { return { width: 640, height: 104 }; },
-    insertBefore(node) { node.isConnected = true; this.children.push(node); }
-  };
-  const model = {
-    isConnected: true,
-    textContent: 'Gemini 4 Neon',
-    parentElement: { children: [], insertBefore() {} },
-    nextSibling: null,
-    closest: sel => sel === '.surface-composer-card' ? card : null
-  };
-  p.context.getComputedStyle = () => ({ borderRadius: '20px', display: 'flex', color: 'rgb(66, 133, 244)' });
-  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
-  p.context.React.Fragment = 'fragment';
-  p.context.React.useId = () => ':r-beam:';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree); },
-        unmount() {}
-      };
-    }
-  };
-  p.document.querySelectorAll = sel => sel === '[data-testid="model-selector-trigger"]' ? [model] : [];
-  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-beam-174';
-  p.context.__agyNativeAdapter.executionState = cid => ({ conversationId: cid, status: 2, notFullyIdle: true });
-  p.context.__agyInitialSettings = { enabled: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'gemini' };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method === 'settings.get' ? p.context.__agyInitialSettings : {}));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-
-  // CSS assertions: opt-in beam fallback arc is NOT frozen under prefers-reduced-motion:reduce, while general UI keeps it
-  const styleText = p.nodes[0]?.textContent || '';
-  assert.doesNotMatch(styleText, /@media\(prefers-reduced-motion:reduce\)\{[^}]*\.agy-beam-fallback-arc/);
-  assert.match(styleText, /\.agy-beam-fallback-svg:not\(\[data-active=true\]\) \.agy-beam-fallback-arc\{animation-play-state:paused\}/);
-  assert.match(styleText, /@media\(prefers-reduced-motion:reduce\)\{\.agy-overview-pin-btn/);
-  assert.match(styleText, /@media\(prefers-reduced-motion:reduce\)\{\.pt-tip-pop\{transition:none\}\}/);
-
-  // Locate ComposerWorkingBeam element inside rendered ComposerQuotaHalo tree
-  const haloTree = renderedTrees.at(-1);
-  const refs = [];
-  let refIdx = 0;
-  const states = [];
-  let stateIdx = 0;
-  const cleanups = [];
-  p.context.React.useRef = init => {
-    const i = refIdx++;
-    if (!(i in refs)) refs[i] = { current: init };
-    return refs[i];
-  };
-  p.context.React.useState = init => {
-    const i = stateIdx++;
-    if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-    return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
-  };
-  const pendingEffects = [];
-  p.context.React.useEffect = fn => { pendingEffects.push(fn); };
-
-  // Render ComposerQuotaHalo -> extract ComposerWorkingBeam child
-  const haloOut = haloTree.type(haloTree.props);
-  pendingEffects.splice(0).forEach(fn => fn());
-  refIdx = 0; stateIdx = 0;
-  const haloOut2 = haloTree.type(haloTree.props);
-  const beamEl = (Array.isArray(haloOut2.children) ? haloOut2.children : [haloOut2.children]).find(c => c && typeof c.type === 'function');
-  assert.ok(beamEl, 'ComposerWorkingBeam must be rendered when active');
-
-  // Render ComposerWorkingBeam and attach mock WebGL canvas to canvasRef
-  const timerQueue = new Map();
-  let nextTimer = 1;
-  let cancelledTimers = 0;
-  const origSetTimeout = p.context.setTimeout;
-  const origClearTimeout = p.context.clearTimeout;
-  p.context.setTimeout = (cb, ms) => {
-    const id = nextTimer++;
-    timerQueue.set(id, { cb, ms });
-    return id;
-  };
-  p.context.clearTimeout = id => {
-    if (timerQueue.delete(id)) cancelledTimers++;
-  };
-  refs.length = 0; states.length = 0; refIdx = 0; stateIdx = 0; pendingEffects.length = 0;
-  const canvasNode = beamEl.type(beamEl.props);
-  assert.equal(canvasNode.type, 'canvas');
-  canvasNode.props.ref.current = mockCanvas;
-  for (const fn of pendingEffects.splice(0)) {
-    const cleanup = fn();
-    if (typeof cleanup === 'function') cleanups.push(cleanup);
-  }
-
-  // 1. Even under prefers-reduced-motion:reduce, WebGL RAF schedules and advances phase smoothly
-  assert.equal(rafQueue.size, 1);
-  assert.equal(timerQueue.size, 0);
-  const runNextFrame = ts => {
-    const first = rafQueue.entries().next().value;
-    assert.ok(first, 'Expected scheduled RAF frame');
-    rafQueue.delete(first[0]);
-    first[1](ts);
-  };
-  const runNextTimer = () => {
-    const first = timerQueue.entries().next().value;
-    assert.ok(first, 'Expected scheduled throttle timer');
-    timerQueue.delete(first[0]);
-    first[1].cb();
-    return first[1].ms;
-  };
-  runNextFrame(100);
-  runNextFrame(132);
-  runNextFrame(164);
-  assert.equal(phases.length, 3);
-  assert.ok(phases[1] > phases[0] && phases[2] > phases[1], 'Beam phase must advance under prefers-reduced-motion: reduce');
-  assert.equal(rafQueue.size, 1, 'Beam must continue scheduling frames');
-
-  // 2. Window blur while still visible cancels native RAF and switches to throttled ~20fps (50ms) timer instead of freezing (Issue #254)
-  focused = false;
-  for (const fn of [...(winListeners.get('blur') || [])]) fn();
-  assert.equal(rafQueue.size, 0, 'blur must cancel native RAF');
-  assert.ok(cancelledRafs >= 1);
-  assert.equal(timerQueue.size, 1, 'visible blur must schedule throttled timer');
-  const phaseBeforeBlurTick = phases.at(-1);
-  assert.equal(runNextTimer(), 50);
-  assert.equal(rafQueue.size, 1, 'throttled timer must queue a single RAF draw');
-  runNextFrame(220);
-  assert.ok(phases.at(-1) > phaseBeforeBlurTick, 'Beam phase must keep advancing while unfocused but visible');
-  assert.equal(rafQueue.size, 0, 'unfocused draw must not chain full-rate RAF');
-  assert.equal(timerQueue.size, 1, 'unfocused draw must schedule next throttled timer');
-
-  // 3. Window focus cancels throttle timer and immediately resumes full-rate RAF
-  focused = true;
-  for (const fn of [...(winListeners.get('focus') || [])]) fn();
-  assert.equal(timerQueue.size, 0, 'focus must cancel pending throttle timer');
-  assert.ok(cancelledTimers >= 1);
-  assert.equal(rafQueue.size, 1, 'focus must immediately resume native RAF');
-  const phaseBeforeResume = phases.at(-1);
-  runNextFrame(250);
-  assert.ok(phases.at(-1) > phaseBeforeResume);
-  assert.equal(rafQueue.size, 1);
-
-  // 4. document.hidden=true pauses completely (both focused RAF and unfocused throttle timer)
-  p.document.hidden = true;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 0, 'document.hidden must cancel RAF');
-  assert.equal(timerQueue.size, 0, 'document.hidden must not schedule throttle timer');
-
-  // Restoring visibility while unfocused resumes throttled mode; hiding again clears the throttle timer
-  focused = false;
-  p.document.hidden = false;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 0);
-  assert.equal(timerQueue.size, 1, 'visible unfocused restore must resume throttled timer');
-
-  p.document.hidden = true;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(timerQueue.size, 0, 'document.hidden must cancel throttle timer');
-
-  focused = true;
-  p.document.hidden = false;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 1, 'document visible & focused must resume RAF');
-
-  // 5. Cleanup detaches listeners and cancels RAF/timers
-  for (const fn of cleanups) fn();
-  assert.equal(rafQueue.size, 0);
-  assert.equal(timerQueue.size, 0);
-  p.context.setTimeout = origSetTimeout;
-  p.context.clearTimeout = origClearTimeout;
-  p.context.__agyPowertools.dispose();
-});
-
-test('ComposerWorkingBeam avoids document.body mutations in accent palette and falls back on webglcontextlost', async () => {
-  const p = page(true);
-  const canvasListeners = new Map();
-  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, new Set()); map.get(type).add(fn); };
-  let bodyAppends = 0;
-  const origBodyAppend = p.document.body.append;
-  p.document.body.append = (...args) => { bodyAppends++; return origBodyAppend?.apply(p.document.body, args); };
-  p.document.hidden = false;
-  p.document.hasFocus = () => true;
-  p.context.getComputedStyle = el => ({
-    color: 'rgb(66, 133, 244)',
-    getPropertyValue: prop => (el === p.document.documentElement && prop === '--primary' ? '#4285F4' : '')
-  });
-  const rafQueue = new Map();
-  let nextRaf = 1;
-  p.context.requestAnimationFrame = cb => { const id = nextRaf++; rafQueue.set(id, cb); return id; };
-  p.context.cancelAnimationFrame = id => { rafQueue.delete(id); };
-
-  const mockGl = {
-    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
-    ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, COLOR_BUFFER_BIT: 8, TRIANGLE_STRIP: 9,
-    createShader: () => ({}), shaderSource() {}, compileShader() {}, getShaderParameter: () => true, deleteShader() {},
-    createProgram: () => ({}), attachShader() {}, linkProgram() {}, getProgramParameter: () => true, deleteProgram() {},
-    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
-    getAttribLocation: () => 0, enableVertexAttribArray() {}, vertexAttribPointer() {}, useProgram() {},
-    getUniformLocation: (_prog, name) => name, viewport() {}, uniform2f() {}, uniform1f() {},
-    uniform4fv() {}, uniform1i() {}, clearColor() {}, clear() {}, drawArrays() {},
-    isContextLost: () => false
-  };
-  const mockCanvas = {
-    width: 0, height: 0,
-    getContext: () => mockGl,
-    addEventListener: (type, fn) => addTo(canvasListeners, type, fn),
-    removeEventListener: (type, fn) => canvasListeners.get(type)?.delete(fn)
-  };
-  const origCreateEl = p.document.createElement;
-  p.document.createElement = tag => {
-    const el = origCreateEl.call(p.document, tag);
-    if (tag === 'canvas') {
-      el.getContext = () => ({ clearRect() {}, fillRect() {}, getImageData: () => ({ data: [66, 133, 244, 255] }) });
-    }
-    return el;
-  };
-
-  const renderedTrees = [];
-  const card = {
-    children: [], isConnected: true, firstChild: null,
-    getBoundingClientRect() { return { width: 640, height: 104 }; },
-    insertBefore(node) { node.isConnected = true; this.children.push(node); }
-  };
-  const model = {
-    isConnected: true,
-    textContent: 'Gemini 4 Neon',
-    parentElement: { children: [], insertBefore() {} },
-    nextSibling: null,
-    closest: sel => (sel === '.surface-composer-card' ? card : null)
-  };
-  p.context.getComputedStyle = el => ({
-    borderRadius: '20px',
-    display: 'flex',
-    color: 'rgb(66, 133, 244)',
-    getPropertyValue: prop => (el === p.document.documentElement && prop === '--primary' ? '#4285F4' : '')
-  });
-  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
-  p.context.React.Fragment = 'fragment';
-  p.context.React.useId = () => ':r-beam-accent:';
-  p.context.__agyNativeAdapter.wrap = el => el;
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree); },
-        unmount() {}
-      };
-    }
-  };
-  p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
-  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-beam-accent';
-  p.context.__agyNativeAdapter.executionState = cid => ({ conversationId: cid, status: 2, notFullyIdle: true });
-  p.context.__agyInitialSettings = { enabled: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'accent' };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method === 'settings.get' ? p.context.__agyInitialSettings : {}));
-  };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-
-  const haloTree = renderedTrees.at(-1);
-  assert.ok(haloTree);
-  const refs = [];
-  const states = [];
-  let refIdx = 0; let stateIdx = 0;
-  const pendingEffects = [];
-  const cleanups = [];
-  let fallbackTriggered = false;
-  p.context.React.useRef = v => { if (refIdx >= refs.length) refs.push({ current: v }); return refs[refIdx++]; };
-  p.context.React.useState = init => {
-    const i = stateIdx++;
-    if (i >= states.length) states.push(typeof init === 'function' ? init() : init);
-    return [states[i], v => {
-      const next = typeof v === 'function' ? v(states[i]) : v;
-      states[i] = next;
-      if (next === true) fallbackTriggered = true;
-    }];
-  };
-  p.context.React.useEffect = fn => { pendingEffects.push(fn); };
-
-  haloTree.type(haloTree.props);
-  for (const fn of pendingEffects.splice(0)) { const c = fn(); if (typeof c === 'function') cleanups.push(c); }
-  refIdx = 0; stateIdx = 0;
-  const haloOut = haloTree.type(haloTree.props);
-  const beamEl = (Array.isArray(haloOut.children) ? haloOut.children : [haloOut.children]).find(c => c && typeof c.type === 'function');
-  assert.ok(beamEl);
-
-  refs.length = 0; states.length = 0; refIdx = 0; stateIdx = 0; pendingEffects.length = 0;
-  const canvasNode = beamEl.type(beamEl.props);
-  canvasNode.props.ref.current = mockCanvas;
-  for (const fn of pendingEffects.splice(0)) { const c = fn(); if (typeof c === 'function') cleanups.push(c); }
-
-  // Run multiple frames spanning >500ms palette refresh intervals; document.body must never be mutated
-  bodyAppends = 0;
-  for (const ts of [100, 700, 1400]) {
-    const [id, cb] = rafQueue.entries().next().value;
-    rafQueue.delete(id);
-    cb(ts);
-  }
-  assert.equal(bodyAppends, 0, 'resolveAccentRgb must not append temporary probe elements to document.body');
-
-  // webglcontextlost must stop RAF and switch to SVG fallback cleanly
-  let prevented = false;
-  for (const fn of [...(canvasListeners.get('webglcontextlost') || [])]) {
-    fn({ preventDefault() { prevented = true; } });
-  }
-  assert.equal(prevented, true);
-  assert.equal(rafQueue.size, 0);
-  assert.equal(fallbackTriggered, true);
-  refIdx = 0;
-  stateIdx = 0;
-  const fallbackSvg = beamEl.type(beamEl.props);
-  assert.equal(fallbackSvg.type, 'svg');
-  assert.equal(fallbackSvg.props.preserveAspectRatio, 'none');
-
-  for (const fn of cleanups) fn();
-  p.context.__agyPowertools.dispose();
-});
-
-test('PR #166: native-ui syncs defaults, wires installAutoAllow with localizer.originalText, logs autoAllow.log RPC, and exposes autoAllowLog', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-auto-1';
-  const rpcCalls = [];
-  let capturedEnv = null;
-  let capturedInstallOpts = null;
-  let syncCount = 0;
-  let disposedCtrl = false;
-  p.context.__agyLocalization = {
-    apply() {},
-    dispose() {},
-    originalText: el => el?.orig || ''
-  };
-  p.context.installAutoAllow = (doc, opts) => {
-    capturedInstallOpts = { doc, ...opts };
-    return {
-      sync() { syncCount++; },
-      dispose() { disposedCtrl = true; }
-    };
-  };
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => {
-    capturedEnv = env;
-    return { Page: () => null, Sidebar: () => null, dispose() {} };
-  };
-  let currentSettings = { enabled: true, autoAllow: false, autoAllowScope: 'once', autoAllowTurboOnly: true };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    rpcCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, currentSettings);
-      else if (req.method === 'settings.set') {
-        currentSettings = { ...currentSettings, ...req.settings };
-        p.context.__agyPowertoolsReceive(req.id, currentSettings);
-      } else p.context.__agyPowertoolsReceive(req.id, { ok: true });
-    });
-  };
-  p.context.__agyInitialSettings = { ...currentSettings };
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 25));
-
-  // Verify Wave 4B defaults sync
-  assert.equal(capturedEnv.defaults.autoAllow, false);
-  assert.equal(capturedEnv.defaults.autoAllowScope, 'once');
-  assert.equal(capturedEnv.defaults.autoAllowTurboOnly, true);
-  assert.equal(capturedEnv.defaults.sidebarRunningGroupKeepUnread, false);
-  assert.equal(capturedEnv.defaults.betaSidebarTitleTranslate, false);
-
-  assert.ok(capturedInstallOpts);
-  assert.equal(capturedInstallOpts.doc, p.document);
-  assert.equal(capturedInstallOpts.getOriginalText({ orig: 'Yes, allow this time' }), 'Yes, allow this time');
-  assert.ok(syncCount >= 1, 'applyOptions must call autoAllowController.sync()');
-
-  // Emitting an event records into __agyPowertools.autoAllowLog and dispatches autoAllow.log RPC
-  capturedInstallOpts.onEvent({ event: 'approved', mode: 'options', scope: 'once', optionKind: 'once', promptSummary: 'Run unit tests' });
-  await new Promise(r => setTimeout(r, 15));
-  const log = p.context.__agyPowertools.autoAllowLog;
-  assert.equal(log.length, 1);
-  assert.equal(log[0].conversationId, 'conv-auto-1');
-  assert.equal(log[0].event, 'approved');
-  // Returned array is a defensive copy
-  log.push({ fake: true });
-  assert.equal(p.context.__agyPowertools.autoAllowLog.length, 1);
-  const logRpc = rpcCalls.find(c => c.method === 'autoAllow.log');
-  assert.ok(logRpc);
-  assert.equal(logRpc.entry.conversationId, 'conv-auto-1');
-  assert.equal(logRpc.entry.promptSummary, 'Run unit tests');
-
-  // Changing settings calls sync() again
-  const prevSync = syncCount;
-  await capturedEnv.change({ autoAllow: true, autoAllowScope: 'session' });
-  assert.ok(syncCount > prevSync);
-  assert.equal(capturedInstallOpts.getOptions().autoAllow, true);
-  assert.equal(capturedInstallOpts.getOptions().autoAllowScope, 'session');
-
-  // Dispose cleans up controller and aborts signal
-  assert.equal(capturedInstallOpts.signal.aborted, false);
-  p.context.__agyPowertools.dispose();
-  assert.equal(disposedCtrl, true);
-  assert.equal(capturedInstallOpts.signal.aborted, true);
-});
-
-test('PR #172: sidebarMonitor receives focus/unfocusedFinishedIds/preview helpers and syncs unified unreadCount with taskbar badge', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-unread-1';
-  let focused = true;
-  p.document.title = 'Antigravity';
-  p.document.hasFocus = () => focused;
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, []); map.get(type).push(fn); };
-  const origDocAdd = p.document.addEventListener;
-  p.document.addEventListener = (type, fn, opts) => { addTo(docListeners, type, fn); origDocAdd?.(type, fn, opts); };
-  p.context.window = { addEventListener: (type, fn) => addTo(winListeners, type, fn) };
-
-  let monitorEnv = null;
-  let monitorSyncCalls = 0;
-  p.context.__agySidebarMonitor = env => {
-    monitorEnv = env;
-    return {
-      RunningGroup: () => null,
-      sync() { monitorSyncCalls++; },
-      dispose() {}
-    };
-  };
-
-  let execStatus = 2;
-  const unreadCalls = [];
-  const storeUnreadIds = new Set(['conv-other-unread']);
-  p.context.__agyNativeAdapter.executionState = cid => ({ conversationId: cid, status: execStatus, notFullyIdle: execStatus === 2 });
-  p.context.__agyNativeAdapter.unreadCount = (activeId, isFocused, extraIds) => {
-    const merged = new Set(storeUnreadIds);
-    if (extraIds) for (const id of extraIds) if (!(id === activeId && isFocused)) merged.add(id);
-    unreadCalls.push({ activeId, isFocused, extraIds: extraIds ? [...extraIds] : [] });
-    return merged.size;
-  };
-  const rpcCalls = [];
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    rpcCalls.push(req);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, taskbarBadge: true, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true });
-      } else if (req.method === 'state') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          conversationId: req.conversationId,
-          stateRev: 7,
-          progress: { status: 'running', phaseDetail: 'Running tests' },
-          turns: [{ turnNumber: 2, prompt: 'Fix tooltip', assistantPreview: 'Patched pointermove guard', completedAtMs: 1730000500000 }]
-        });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, taskbarBadge: true, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true };
-  let panelsEnv = null;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => { panelsEnv = env; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-  assert.ok(monitorEnv);
-  assert.equal(monitorEnv.isWindowFocused(), true);
-  assert.deepEqual([...monitorEnv.unfocusedFinishedIds()], []);
-  assert.equal(p.document.title, '(1) Antigravity');
-
-  // 1. Blur window -> active conversation finishes -> added to unfocusedFinishedIds, unified unreadCount sees both IDs -> "(2) Antigravity"
-  focused = false;
-  const syncBeforeBlur = monitorSyncCalls;
-  for (const fn of winListeners.get('blur') || []) fn();
-  assert.ok(monitorSyncCalls > syncBeforeBlur);
-  assert.equal(monitorEnv.isWindowFocused(), false);
-
-  execStatus = 1;
-  await panelsEnv.refreshState();
-  assert.deepEqual([...monitorEnv.unfocusedFinishedIds()], ['conv-unread-1']);
-  assert.equal(p.document.title, '(2) Antigravity', 'Unified unreadCount must sum store unread + unfocusedFinishedIds');
-  assert.deepEqual(unreadCalls.at(-1), { activeId: 'conv-unread-1', isFocused: false, extraIds: ['conv-unread-1'] });
-
-  // 2. Clicking conversation in sidebarMonitor calls onConversationOpen -> clears unfocusedFinishedIds & updates taskbar badge immediately
-  const syncBeforeOpen = monitorSyncCalls;
-  monitorEnv.onConversationOpen('conv-unread-1');
-  assert.deepEqual([...monitorEnv.unfocusedFinishedIds()], []);
-  assert.equal(p.document.title, '(1) Antigravity');
-  assert.ok(monitorSyncCalls > syncBeforeOpen);
-
-  // 3. visibilitychange triggers sidebarMonitor.sync()
-  const syncBeforeVis = monitorSyncCalls;
-  for (const fn of docListeners.get('visibilitychange') || []) fn();
-  assert.ok(monitorSyncCalls > syncBeforeVis);
-
-  // 4. focus event clears unfocusedFinishedIds for active conversation and syncs monitor
-  focused = false;
-  execStatus = 2;
-  await panelsEnv.refreshState();
-  execStatus = 1;
-  await panelsEnv.refreshState();
-  assert.deepEqual([...monitorEnv.unfocusedFinishedIds()], ['conv-unread-1']);
-  focused = true;
-  const syncBeforeFocus = monitorSyncCalls;
-  for (const fn of winListeners.get('focus') || []) fn();
-  assert.deepEqual([...monitorEnv.unfocusedFinishedIds()], []);
-  assert.ok(monitorSyncCalls > syncBeforeFocus);
-  assert.equal(p.document.title, '(1) Antigravity');
-
-  // 5. loadConversationPreview dedupes in-flight state fetch and populates getCachedConversationPreview
-  const [p1, p2] = await Promise.all([
-    monitorEnv.loadConversationPreview('conv-preview-9'),
-    monitorEnv.loadConversationPreview('conv-preview-9')
-  ]);
-  assert.deepEqual(p1, p2);
-  assert.equal(rpcCalls.filter(c => c.method === 'state' && c.conversationId === 'conv-preview-9').length, 1);
-  assert.equal(p1.prompt, 'Fix tooltip');
-  assert.equal(p1.assistantPreview, 'Patched pointermove guard');
-  assert.equal(p1.progressText, 'Running tests');
-  assert.equal(p1.turnCount, 1);
-  assert.equal(p1.turnNumber, 2);
-  assert.equal(monitorEnv.getCachedConversationPreview('conv-preview-9')?.prompt, 'Fix tooltip');
-
-  p.context.__agyPowertools.dispose();
-});
-
 test('Requests table formats timestamps as 19-char YYYY-MM-DD HH:mm:ss across locales and clips .pt-date overflow', () => {
   const styles = [];
   let opts = { enabled: true, language: 'ko' };
@@ -7057,370 +6169,6 @@ test('QuickPopover and Page Settings panels prevent flex-shrink clipping on dire
   // Non-settings QuickPopover scroll children also never flex-shrink, while .pt-settings stays flex:1;min-height:0
   assert.match(panelsSrc, /\.pt-qp-scroll>\*:not\(\.pt-settings\)\{flex:none\}/);
   assert.match(panelsSrc, /\.pt-settings,\.pt-settings-panel\{flex:1;min-width:0;min-height:0\}/);
-});
-
-test('Issue #205: progressOrb sub-toggle nests under Task Progress in Settings and cleanly unmounts ProgressOrb canvas/rAF with zero layout gap when off', () => {
-  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
-  const uiSrc = readFileSync('lib/native-ui.js', 'utf8');
-  assert.match(uiSrc, /progress:\s*true,\s*progressOrb:\s*true/);
-  assert.match(panelsSrc, /\.pt-progress-header\[data-no-orb=true\]\{gap:8px\}/);
-
-  const head = { children: [], append(el) { this.children.push(el); } };
-  const doc = {
-    head,
-    body: { append() {} },
-    documentElement: { classList: { contains: () => false } },
-    createElement: tag => ({ tagName: tag.toUpperCase(), dataset: {}, style: {}, remove() {} }),
-    addEventListener() {},
-    removeEventListener() {}
-  };
-  let rafScheduled = 0;
-  let rafCancelled = 0;
-  const hookStates = new Map();
-  let currentComp = 'root';
-  let hookIdx = 0;
-  const ctx = vm.createContext({
-    document: doc,
-    URL,
-    window: { addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 },
-    location: { pathname: '/powertools' },
-    requestAnimationFrame: () => ++rafScheduled,
-    cancelAnimationFrame: () => { rafCancelled++; },
-    setInterval: () => 1,
-    clearInterval() {},
-    setTimeout: () => 1,
-    clearTimeout() {},
-    React: {
-      Fragment: Symbol('Fragment'),
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-      useId: () => 'id-205',
-      useState: init => {
-        const key = `${currentComp}:${hookIdx++}`;
-        if (!hookStates.has(key)) hookStates.set(key, typeof init === 'function' ? init() : init);
-        return [hookStates.get(key), next => { hookStates.set(key, typeof next === 'function' ? next(hookStates.get(key)) : next); }];
-      },
-      useEffect: fn => { fn(); },
-      useRef: v => ({ current: v }),
-      useMemo: fn => fn(),
-      useCallback: fn => fn,
-      useSyncExternalStore: (_, g) => g()
-    },
-    B: { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }) },
-    HC: ({ children }) => children,
-    IC: ({ children }) => children,
-    JC: ({ children }) => children,
-    KC: ({ children }) => children,
-    GC: ({ children }) => children,
-    kT: ({ children }) => children,
-    lT: ({ children }) => children,
-    mT: ({ children }) => children,
-    nT: props => ({ type: 'select-item', props, children: props.children || [] }),
-    Uy: props => ({ type: 'button', props, children: [] }),
-    XP: props => ({ type: 'switch', props, children: [] }),
-    UP: props => ({ type: 'row', props, children: [props.rightElement, props.extraContent] }),
-    TP: ({ children }) => ({ type: 'card', props: {}, children }),
-    VP: ({ children }) => ({ type: 'section', props: {}, children }),
-    dq: props => ({ type: 'icon', props, children: [] }),
-    Sy: ({ children }) => children,
-    Wz: ({ children }) => children
-  });
-  vm.runInContext(panelsSrc, ctx);
-
-  const collect = (node, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (Array.isArray(node)) { for (const c of node) collect(c, out); return out; }
-    out.push(node);
-    if (Array.isArray(node.children)) collect(node.children, out);
-    if (node.props?.children) collect(node.props.children, out);
-    return out;
-  };
-  const expand = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(expand);
-    if (typeof node.type === 'function') {
-      const prevComp = currentComp, prevIdx = hookIdx;
-      currentComp = `${prevComp}>${node.type.name || 'fn'}:${node.props?.key ?? ''}`;
-      hookIdx = 0;
-      try {
-        return expand(node.type({ ...(node.props || {}), children: node.children }));
-      } finally {
-        currentComp = prevComp;
-        hookIdx = prevIdx;
-      }
-    }
-    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
-  };
-
-  let opts = { enabled: true, language: 'zh-CN', progress: true, progressOrb: true };
-  const changes = [];
-  const sampleState = {
-    conversationId: 'c-205',
-    progress: {
-      status: 'running',
-      phase: 'tool',
-      phaseDetail: 'read_file',
-      tasks: [
-        { title: 'Inspect', status: 'complete' },
-        { title: 'Edit', status: 'running' }
-      ],
-      toolCount: 3,
-      elapsedMs: 4200
-    }
-  };
-  const panels = ctx.__agyPanels({
-    adapter: { router: () => ({ navigate() {} }) },
-    t: s => s,
-    version: '2.19.2',
-    defaults: opts,
-    project: { name: 'Agy Powertools', githubUrl: 'https://github.com/whitzard0421/agy-powertools', subscriptionUrl: '' },
-    options: () => opts,
-    settingsError: () => '',
-    state: () => sampleState,
-    currentState: () => sampleState,
-    account: () => null,
-    dashboard: () => null,
-    estimates: () => [],
-    capabilities: () => ({ contextSelectionEnabled: false }),
-    proxyStatus: () => null,
-    accounts: () => null,
-    updateNotice: () => null,
-    updateInstallState: () => ({ status: 'idle' }),
-    consumeExpandUpdateNotes: () => false,
-    consumeScrollToAbout: () => false,
-    beamPreview: () => false,
-    setBeamPreview() {},
-    sidebarBeamPreview: () => false,
-    setSidebarBeamPreview() {},
-    quotaTone: () => '',
-    request: async () => ({}),
-    change: patch => { changes.push(patch); },
-    subscribe: () => () => {},
-    revision: () => 0,
-    platform: 'win32'
-  });
-
-  // 1. Progress() with progressOrb: true mounts ProgressOrb
-  hookStates.clear(); currentComp = 'Progress'; hookIdx = 0;
-  const onProgress = expand(panels.Progress());
-  const onNodes = collect(onProgress);
-  const onHeader = onNodes.find(n => n.props?.className === 'pt-progress-header');
-  assert.ok(onHeader);
-  assert.equal(onHeader.props['data-no-orb'], undefined);
-  assert.ok(onNodes.find(n => n.props?.['data-testid'] === 'agy-progress-orb'));
-  assert.ok(onNodes.find(n => n.type === 'canvas'));
-
-  // 2. Progress() with progressOrb: false unmounts ProgressOrb cleanly (no canvas, no rAF, clean header children)
-  rafScheduled = 0;
-  opts = { ...opts, progressOrb: false };
-  hookStates.clear(); currentComp = 'Progress'; hookIdx = 0;
-  const offProgress = expand(panels.Progress());
-  const offNodes = collect(offProgress);
-  const offHeader = offNodes.find(n => n.props?.className === 'pt-progress-header');
-  assert.ok(offHeader);
-  assert.equal(offHeader.props['data-no-orb'], 'true');
-  assert.equal(offNodes.find(n => n.props?.['data-testid'] === 'agy-progress-orb'), undefined);
-  assert.equal(offNodes.find(n => n.type === 'canvas'), undefined);
-  assert.equal(rafScheduled, 0, 'ProgressOrb off must not schedule any rAF');
-  // Header children contain ONLY heading + percentage (no leftover orb wrapper)
-  const truthyHeaderKids = offHeader.children.filter(Boolean);
-  assert.deepEqual(truthyHeaderKids.map(c => c.props?.className), ['pt-progress-heading', 'pt-progress-pct']);
-
-  // 3. Settings panel under Features shows progressOrb sub-drawer when progress is ON, triggers env.change, and hides when progress is OFF
-  opts = { enabled: true, language: 'zh-CN', progress: true, progressOrb: true };
-  hookStates.clear(); currentComp = 'Settings'; hookIdx = 0;
-  let settingsTree = expand(panels.Settings());
-  collect(settingsTree).find(n => n.props?.['data-testid'] === 'agy-settings-cat-features').props.onClick();
-  currentComp = 'Settings'; hookIdx = 0;
-  settingsTree = expand(panels.Settings());
-  const settingsNodes = collect(settingsTree);
-  const orbRow = settingsNodes.find(n => n.props?.['data-testid'] === 'agy-setting-row-progressOrb');
-  const orbSwitch = settingsNodes.find(n => n.props?.['data-testid'] === 'agy-setting-progressOrb');
-  assert.ok(orbRow);
-  assert.ok(orbSwitch);
-  assert.equal(orbSwitch.props.checked, true);
-  orbSwitch.props.onCheckedChange(false);
-  assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ progressOrb: false }]);
-
-  opts = { enabled: true, language: 'zh-CN', progress: false, progressOrb: true };
-  currentComp = 'Settings'; hookIdx = 0;
-  const parentOffSettings = expand(panels.Settings());
-  assert.equal(collect(parentOffSettings).find(n => n.props?.['data-testid'] === 'agy-setting-row-progressOrb'), undefined);
-  assert.equal(collect(parentOffSettings).find(n => n.props?.['data-testid'] === 'agy-setting-progressOrb'), undefined);
-
-  panels.dispose();
-});
-
-test('Issue #215 & PR #162: ProgressOrb keeps animating under prefers-reduced-motion:reduce while pausing on blur/hidden and stopping cleanly on unmount', () => {
-  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, new Set()); map.get(type).add(fn); };
-  const removeFrom = (map, type, fn) => { map.get(type)?.delete(fn); };
-
-  let focused = true;
-  const doc = {
-    hidden: false,
-    hasFocus: () => focused,
-    head: { children: [], append(el) { this.children.push(el); } },
-    body: { append() {} },
-    documentElement: { classList: { contains: () => false } },
-    createElement: tag => ({ tagName: tag.toUpperCase(), dataset: {}, style: {}, remove() {} }),
-    addEventListener: (type, fn) => addTo(docListeners, type, fn),
-    removeEventListener: (type, fn) => removeFrom(docListeners, type, fn)
-  };
-
-  let reducedMotionListeners = 0;
-  const matchMedia = q => ({
-    matches: /prefers-reduced-motion:\s*reduce/i.test(q),
-    addEventListener() { reducedMotionListeners++; },
-    removeEventListener() { reducedMotionListeners = Math.max(0, reducedMotionListeners - 1); }
-  });
-
-  const rafQueue = new Map();
-  let nextRaf = 1;
-  let cancelledRafs = 0;
-  const requestAnimationFrame = cb => {
-    const id = nextRaf++;
-    rafQueue.set(id, cb);
-    return id;
-  };
-  const cancelAnimationFrame = id => {
-    if (rafQueue.delete(id)) cancelledRafs++;
-  };
-
-  const frames = [];
-  let currentFrameArcs = null;
-  const canvasCtx = {
-    clearRect() { currentFrameArcs = []; frames.push(currentFrameArcs); },
-    save() {},
-    restore() {},
-    setTransform() {},
-    beginPath() {},
-    arc(x, y, r) { currentFrameArcs?.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000, Math.round(r * 1000) / 1000]); },
-    fill() {},
-    stroke() {},
-    moveTo() {},
-    lineTo() {},
-    closePath() {},
-    roundRect() {}
-  };
-
-  const refs = [];
-  let refIdx = 0;
-  const pendingEffects = [];
-  const cleanups = [];
-  const ctx = vm.createContext({
-    document: doc,
-    URL,
-    devicePixelRatio: 2,
-    matchMedia,
-    window: {
-      addEventListener: (type, fn) => addTo(winListeners, type, fn),
-      removeEventListener: (type, fn) => removeFrom(winListeners, type, fn),
-      matchMedia,
-      devicePixelRatio: 2
-    },
-    requestAnimationFrame,
-    cancelAnimationFrame,
-    React: {
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-      useRef: init => {
-        const i = refIdx++;
-        if (!(i in refs)) refs[i] = { current: init };
-        return refs[i];
-      },
-      useEffect: fn => { pendingEffects.push(fn); },
-      useSyncExternalStore: (_, g) => g()
-    }
-  });
-  vm.runInContext(panelsSrc, ctx);
-
-  const panels = ctx.__agyPanels({
-    t: s => s,
-    options: () => ({ enabled: true, language: 'zh-CN', progress: true, progressOrb: true }),
-    state: () => null,
-    subscribe: () => () => {},
-    revision: () => 0
-  });
-
-  const runNextFrame = ts => {
-    const first = rafQueue.entries().next().value;
-    assert.ok(first, 'Expected scheduled ProgressOrb RAF frame');
-    rafQueue.delete(first[0]);
-    first[1](ts);
-  };
-
-  // 1. Animated mode mounts under prefers-reduced-motion: reduce -> schedules RAF & advances particles every frame
-  refIdx = 0;
-  const orbEl = panels.ProgressOrb({ status: 'running', phase: 'tool', phaseDetail: 'read_file', size: 40 });
-  assert.equal(orbEl.props['data-orb-mode'], 'searching');
-  orbEl.props.ref.current = { closest: () => null };
-  orbEl.children[0].props.ref.current = { width: 0, height: 0, getContext: () => canvasCtx };
-  for (const fn of pendingEffects.splice(0)) {
-    const cleanup = fn();
-    if (typeof cleanup === 'function') cleanups.push(cleanup);
-  }
-
-  assert.equal(reducedMotionListeners, 0, 'ProgressOrb must not subscribe to prefers-reduced-motion changes');
-  assert.equal(rafQueue.size, 1, 'ProgressOrb must schedule RAF even when prefers-reduced-motion: reduce matches');
-  runNextFrame(100);
-  runNextFrame(132);
-  runNextFrame(164);
-  assert.equal(frames.length, 3);
-  assert.ok(frames[0].length > 0 && frames[1].length > 0 && frames[2].length > 0);
-  assert.notDeepEqual(frames[0], frames[1], 'Particle positions must advance between frames under prefers-reduced-motion: reduce');
-  assert.notDeepEqual(frames[1], frames[2], 'Particle positions must continue animating smoothly');
-  assert.equal(rafQueue.size, 1, 'ProgressOrb must keep scheduling next RAF frame while foregrounded');
-
-  // 2. Window blur pauses RAF immediately (PR #162 battery/CPU optimization preserved)
-  focused = false;
-  for (const fn of [...(winListeners.get('blur') || [])]) fn();
-  assert.equal(rafQueue.size, 0, 'blur must cancel scheduled RAF');
-  assert.ok(cancelledRafs >= 1);
-
-  // 3. Window focus resumes RAF and animation continues
-  const framesBeforeFocus = frames.length;
-  focused = true;
-  for (const fn of [...(winListeners.get('focus') || [])]) fn();
-  assert.equal(rafQueue.size, 1, 'focus must resume RAF');
-  runNextFrame(500);
-  assert.equal(frames.length, framesBeforeFocus + 1);
-  assert.notDeepEqual(frames.at(-1), frames[framesBeforeFocus - 1]);
-
-  // 4. Tab hidden pauses RAF immediately; becoming visible resumes RAF
-  doc.hidden = true;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 0, 'document.hidden must cancel scheduled RAF');
-  const framesBeforeShow = frames.length;
-  doc.hidden = false;
-  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 1, 'visibilitychange back to visible must resume RAF');
-  runNextFrame(800);
-  assert.equal(frames.length, framesBeforeShow + 1);
-
-  // 5. Unmount cleanup (e.g. progressOrb toggled off) cancels RAF and detaches all listeners
-  for (const cleanup of cleanups.splice(0)) cleanup();
-  assert.equal(rafQueue.size, 0, 'unmount must cancel active RAF');
-  assert.equal(docListeners.get('visibilitychange')?.size || 0, 0);
-  assert.equal(winListeners.get('focus')?.size || 0, 0);
-  assert.equal(winListeners.get('blur')?.size || 0, 0);
-
-  // 6. Static terminal state still renders synchronously without scheduling RAF
-  refs.length = 0; refIdx = 0; pendingEffects.length = 0;
-  const doneEl = panels.ProgressOrb({ status: 'complete', size: 40 });
-  assert.equal(doneEl.props['data-orb-mode'], 'complete');
-  doneEl.props.ref.current = { closest: () => null };
-  doneEl.children[0].props.ref.current = { width: 0, height: 0, getContext: () => canvasCtx };
-  const framesBeforeStatic = frames.length;
-  for (const fn of pendingEffects.splice(0)) {
-    const cleanup = fn();
-    if (typeof cleanup === 'function') cleanups.push(cleanup);
-  }
-  assert.equal(rafQueue.size, 0, 'Static complete orb must not schedule RAF on mount');
-  assert.equal(frames.length, framesBeforeStatic + 1, 'Static complete orb must draw its initial target frame');
-  for (const cleanup of cleanups.splice(0)) cleanup();
-
-  panels.dispose();
 });
 
 test('same-version bundleHash mismatch disposes and re-initializes native-ui and native-client, while identical bundleHash stays idempotent', () => {
@@ -8155,152 +6903,6 @@ test('Office Preview lazy-loads for active Office tabs and follows native clicks
   assert.ok(pendingFollowup);
   p.context.__agyPowertools.dispose();
   assert.ok(clearedTimerIds.includes(pendingFollowup[0]));
-});
-
-test('Issue #254: ComposerHalo renders subtle closed full-perimeter track behind partial and empty rings and omits it when full', async () => {
-  const renderQuotaHalo = async remainingFraction => {
-    const p = page(true);
-    const renderedTrees = [];
-    const card = {
-      children: [], isConnected: true, firstChild: null,
-      getBoundingClientRect() { return { width: 640, height: 104 }; },
-      insertBefore(node, before) {
-        const idx = this.children.indexOf(node);
-        if (idx >= 0) this.children.splice(idx, 1);
-        node.isConnected = true;
-        if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
-        else this.children.push(node);
-        this.firstChild = this.children[0] || null;
-        for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
-      }
-    };
-    const model = {
-      isConnected: true,
-      textContent: 'Gemini 4 Neon',
-      parentElement: { children: [], insertBefore() {} },
-      nextSibling: null,
-      closest: sel => (sel === '.surface-composer-card' ? card : null)
-    };
-    p.context.getComputedStyle = el => (el === card ? { borderRadius: '20px', display: 'flex' } : { display: 'flex', color: 'rgb(66, 133, 244)' });
-    p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
-    p.context.React.Fragment = 'fragment';
-    p.context.React.useRef = init => ({ current: init });
-    p.context.React.useId = () => ':r-halo-track:';
-    p.context.React.useState = init => [typeof init === 'function' ? init() : init, () => {}];
-    p.context.React.useEffect = fn => { fn(); };
-    p.context.__agyNativeAdapter.wrap = el => el;
-    p.context.ReactDOM = {
-      createRoot(mount) {
-        return {
-          render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree); },
-          unmount() {}
-        };
-      }
-    };
-    p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
-    p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-halo-254';
-    p.context.__agyNativeAdapter.executionState = () => null;
-    p.context.__agyNativeAdapter.service = () => ({
-      retrieveUserQuotaSummary: async () => ({
-        response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction }] }] }
-      })
-    });
-    const settings = { enabled: true, composerQuotaHalo: true, composerWorkingBeam: false };
-    p.context.__agyInitialSettings = { ...settings };
-    p.context.__agyPowertoolsHost = raw => {
-      const req = JSON.parse(raw);
-      queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method === 'settings.get' ? settings : {}));
-    };
-    vm.runInContext(source, p.context);
-    await new Promise(r => setTimeout(r, 30));
-
-    const renderNode = node => {
-      if (!node || typeof node !== 'object') return node;
-      if (Array.isArray(node)) return node.map(renderNode);
-      if (typeof node.type === 'function') {
-        const states = [];
-        let idx = 0;
-        const prevState = p.context.React.useState;
-        const prevEffect = p.context.React.useEffect;
-        p.context.React.useState = init => {
-          const i = idx++;
-          if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-          return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
-        };
-        p.context.React.useEffect = fn => { fn(); };
-        try {
-          let out = node.type({ ...node.props, children: node.children });
-          idx = 0;
-          p.context.React.useEffect = () => {};
-          out = node.type({ ...node.props, children: node.children });
-          return renderNode(out);
-        } finally {
-          p.context.React.useState = prevState;
-          p.context.React.useEffect = prevEffect;
-        }
-      }
-      return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderNode) };
-    };
-    const findById = (node, id) => {
-      if (!node || typeof node !== 'object') return null;
-      if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
-      if (node.props?.['data-testid'] === id) return node;
-      return findById(node.children, id);
-    };
-
-    try {
-      const styleText = p.nodes[0]?.textContent || '';
-      const tree = renderNode(renderedTrees.at(-1));
-      const svg = findById(tree, 'agy-composer-quota-halo');
-      return { svg, styleText };
-    } finally {
-      p.context.__agyPowertools.dispose();
-    }
-  };
-
-  // 1. Partially depleted quota (85%): closed full-perimeter track sits behind glow + active stroke with matching geometry
-  const partial = await renderQuotaHalo(0.85);
-  assert.ok(partial.svg, 'Expected quota halo SVG at 85%');
-  assert.equal(partial.svg.props['data-percent'], '85');
-  assert.match(partial.styleText, /\.agy-quota-halo-track\{stroke:color-mix\(in srgb,var\(--foreground,#888\) 12%,transparent\);transition:opacity 260ms ease\}/);
-  assert.match(partial.styleText, /\.dark \.agy-quota-halo-track\{stroke:color-mix\(in srgb,var\(--foreground,#888\) 14%,transparent\)\}/);
-  assert.match(partial.styleText, /@media\(prefers-reduced-motion:reduce\)\{[^\n]*\.agy-quota-halo-track[^\n]*transition:none\}/);
-
-  const partialPaths = (partial.svg.children || []).filter(c => c && c.type === 'path');
-  const partialTrackIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-track');
-  const partialGlowIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-glow');
-  const partialStrokeIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-stroke');
-  assert.equal(partialTrackIdx, 0, 'Track path must render first behind glow and stroke');
-  assert.ok(partialGlowIdx > partialTrackIdx && partialStrokeIdx > partialGlowIdx, 'Order must be track -> glow -> stroke');
-
-  const partialTrack = partialPaths[partialTrackIdx];
-  const partialStroke = partialPaths[partialStrokeIdx];
-  assert.equal(partialTrack.props.fill, 'none');
-  assert.equal(partialTrack.props.strokeWidth, partialStroke.props.strokeWidth);
-  assert.equal(partialTrack.props.strokeDasharray, undefined);
-  assert.equal(partialTrack.props.d, `${partialStroke.props.d} Z`, 'Track must be the closed full-perimeter version of the active stroke path');
-  assert.equal(partialStroke.props.strokeDasharray, '85.00 100');
-  assert.equal(partialStroke.props.strokeDashoffset, -15);
-
-  // 2. Full quota (100% / >= 99.8%): omits redundant track and renders clean full closed stroke
-  const full = await renderQuotaHalo(1);
-  assert.ok(full.svg, 'Expected quota halo SVG at 100%');
-  assert.equal(full.svg.props['data-percent'], '100');
-  const fullPaths = (full.svg.children || []).filter(c => c && c.type === 'path');
-  assert.equal(fullPaths.filter(n => n.props?.className === 'agy-quota-halo-track').length, 0, 'Full halo must omit redundant track');
-  const fullStroke = fullPaths.find(n => n.props?.className === 'agy-quota-halo-stroke');
-  assert.ok(fullStroke && fullStroke.props.d.endsWith(' Z'));
-  assert.equal(fullStroke.props.strokeDasharray, undefined);
-
-  // 3. Empty quota (0% / <= 0.4%): renders subtle closed full-perimeter track behind dashed empty stroke without glow
-  const empty = await renderQuotaHalo(0);
-  assert.ok(empty.svg, 'Expected quota halo SVG at 0%');
-  assert.equal(empty.svg.props['data-percent'], '0');
-  const emptyPaths = (empty.svg.children || []).filter(c => c && c.type === 'path');
-  assert.deepEqual(emptyPaths.map(n => n.props?.className), ['agy-quota-halo-track', 'agy-quota-halo-stroke']);
-  assert.equal(emptyPaths[0].props.d, emptyPaths[1].props.d);
-  assert.equal(emptyPaths[0].props.d.endsWith(' Z'), true);
-  assert.equal(emptyPaths[1].props.strokeDasharray, '4 4');
 });
 
 test('SessionStatsDetails excludes aux compaction requests from sparkline, aligns window avg, and formats sub-second TTFT', async () => {
@@ -9917,224 +8519,6 @@ test('Issue #280: keepTurnOutline takes over when native conversation-navigator 
   assert.equal(resizeObservers.every(o => o.disconnected), true);
 });
 
-test('Issue #289: ComposerHalo working beam lights up for main turns and real subagents, stays off when only /btw side question runs, and keeps sidebar tracking intact (#252/#272)', async () => {
-  const clientSource = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-289';
-  const intervals = [];
-  p.context.setInterval = (fn, ms) => { const entry = { fn, ms, cleared: false }; intervals.push(entry); return intervals.length; };
-  p.context.clearInterval = id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; };
-
-  const summaries = {
-    'conv-289': { status: 1, summary: 'Main chat', notFullyIdle: false, lastModifiedTime: { seconds: 100 } }
-  };
-  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
-  const storeFiber = { tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null };
-
-  let mainSnap = {
-    conversationId: 'conv-289',
-    status: 2,
-    turns: [{ startStepIndex: 0 }],
-    executorMetadata: { terminationReason: 0 }
-  };
-  let sqSnap = { conversationId: 'sq-289', status: 1, turns: [{ startStepIndex: 0 }] };
-  const sqProvider = { getState: () => sqSnap };
-
-  const mainCard = {
-    children: [],
-    isConnected: true,
-    firstChild: null,
-    getBoundingClientRect() { return { width: 640, height: 104 }; },
-    insertBefore(node, before) {
-      const idx = this.children.indexOf(node);
-      if (idx >= 0) this.children.splice(idx, 1);
-      node.isConnected = true;
-      if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
-      else this.children.push(node);
-      this.firstChild = this.children[0] || null;
-      for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
-    },
-    '__reactFiber$card': {
-      tag: 0,
-      memoizedProps: { conversationId: 'conv-289' },
-      return: {
-        tag: 10,
-        type: {},
-        memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => mainSnap } } } } },
-        return: storeFiber
-      }
-    }
-  };
-  const mainModel = {
-    isConnected: true,
-    textContent: 'Gemini 4 Neon',
-    parentElement: { children: [], insertBefore() {} },
-    nextSibling: null,
-    closest: sel => (sel === '.surface-composer-card' ? mainCard : null),
-    '__reactFiber$model': mainCard['__reactFiber$card']
-  };
-  const mainInput = {
-    '__reactFiber$input': mainCard['__reactFiber$card']
-  };
-  const sqInput = {
-    closest: sel => (sel === '[data-testid="side-question-tab-conversation"]' ? {} : null),
-    '__reactFiber$sq': {
-      tag: 0,
-      memoizedProps: { conversationId: 'sq-289', parentConversationId: 'conv-289' },
-      return: {
-        tag: 10,
-        type: {},
-        memoizedProps: { value: { agentStateProvider: sqProvider } },
-        return: storeFiber
-      }
-    }
-  };
-  let showSqDom = false;
-  p.document.querySelector = sel => (sel.includes('Message input') ? mainInput : null);
-  p.document.querySelectorAll = sel => {
-    if (sel === '[data-testid="model-selector-trigger"]') return [mainModel];
-    if (sel.includes('Message input') || sel.includes('agent-input-box')) return showSqDom ? [mainInput, sqInput] : [mainInput];
-    return [];
-  };
-  p.context.getComputedStyle = el => (el === mainCard ? { borderRadius: '20px', display: 'flex' } : { display: 'flex', color: 'rgb(66, 133, 244)' });
-  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
-  p.context.React.Fragment = 'fragment';
-  p.context.React.useRef = init => ({ current: init });
-  p.context.React.useId = () => ':r289:';
-  p.context.React.useState = init => [typeof init === 'function' ? init() : init, () => {}];
-  p.context.React.useEffect = fn => { fn(); };
-
-  const renderedHalos = [];
-  p.context.ReactDOM = {
-    createRoot(mount) {
-      return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedHalos.push(tree); },
-        unmount() {}
-      };
-    }
-  };
-
-  vm.runInContext(clientSource, p.context);
-  const adapter = p.context.__agyNativeAdapter;
-  adapter.wrap = el => el;
-  adapter.installPage = () => true;
-  adapter.service = () => ({
-    retrieveUserQuotaSummary: async () => ({
-      response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.72 }] }] }
-    })
-  });
-
-  const currentSettings = { enabled: true, composerQuotaHalo: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'gemini' };
-  p.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, dispose() {} });
-  p.context.__agyInitialSettings = { ...currentSettings };
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, currentSettings);
-      else if (req.method === 'state') {
-        p.context.__agyPowertoolsReceive(req.id, {
-          conversationId: req.conversationId,
-          stateRev: 1,
-          settings: currentSettings,
-          turns: [{ turnNumber: 1, status: 'complete' }],
-          contextWindow: {},
-          telemetry: {},
-          requests: []
-        });
-      } else p.context.__agyPowertoolsReceive(req.id, {});
-    });
-  };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-
-  const renderNode = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderNode);
-    if (typeof node.type === 'function') {
-      const states = [];
-      let idx = 0;
-      const prevState = p.context.React.useState;
-      const prevEffect = p.context.React.useEffect;
-      p.context.React.useState = init => {
-        const i = idx++;
-        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
-        return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
-      };
-      p.context.React.useEffect = fn => { fn(); };
-      try {
-        let out = node.type({ ...node.props, children: node.children });
-        idx = 0;
-        p.context.React.useEffect = () => {};
-        out = node.type({ ...node.props, children: node.children });
-        return renderNode(out);
-      } finally {
-        p.context.React.useState = prevState;
-        p.context.React.useEffect = prevEffect;
-      }
-    }
-    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderNode) };
-  };
-  const findById = (node, id) => {
-    if (!node || typeof node !== 'object') return null;
-    if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
-    if (node.props?.['data-testid'] === id) return node;
-    return findById(node.children, id);
-  };
-  const currentBeamActive = () => findById(renderNode(renderedHalos.at(-1)), 'agy-composer-working-beam')?.props['data-active'];
-
-  // 1. Main running (status: 2) -> beamActive === true
-  assert.ok(renderedHalos.length >= 1);
-  assert.equal(currentBeamActive(), 'true');
-
-  // 2. Main idle (status: 1) + real subagent running -> beamActive === true
-  mainSnap = { conversationId: 'conv-289', status: 1, turns: [{ startStepIndex: 0 }], executorMetadata: { terminationReason: 4 } };
-  summaries['conv-289'].notFullyIdle = true;
-  summaries['sub-real'] = {
-    parentConversationId: 'conv-289',
-    nestingDepth: 1,
-    status: 2,
-    trajectoryMetadata: { subagentSpec: { role: 'Codebase Researcher' } }
-  };
-  assert.equal(currentBeamActive(), 'true');
-  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sub-real']);
-
-  // 3. Main idle (status: 1) + ONLY /btw side question running (both notFullyIdle=false and notFullyIdle=true)
-  //    -> main composer beamActive === false, WHILE runningConversationIds / runningConversations STILL track it!
-  delete summaries['sub-real'];
-  showSqDom = true;
-  sqSnap = { conversationId: 'sq-289', status: 2, turns: [{ startStepIndex: 0 }] };
-  summaries['conv-289'].notFullyIdle = false;
-  assert.equal(currentBeamActive(), 'false', 'main composer beam must NOT light up when only /btw is running (notFullyIdle: false)');
-  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
-  assert.deepEqual(Array.from(adapter.runningConversations(), item => [item.id, item.activeSubagents]), [['conv-289', 1]]);
-
-  summaries['conv-289'].notFullyIdle = true;
-  assert.equal(currentBeamActive(), 'false', 'main composer beam must NOT light up when only /btw is running even if notFullyIdle is true');
-  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
-
-  // 4. Main idle + BOTH real subagent AND /btw running -> beamActive === true; once real subagent finishes -> beamActive === false
-  summaries['sub-real'] = {
-    parentConversationId: 'conv-289',
-    nestingDepth: 1,
-    status: 2,
-    trajectoryMetadata: { subagentSpec: { role: 'UI Verification' } }
-  };
-  assert.equal(currentBeamActive(), 'true', 'beam must stay lit when a real subagent runs alongside /btw');
-  delete summaries['sub-real'];
-  assert.equal(currentBeamActive(), 'false', 'beam must turn off once only /btw remains active');
-  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
-
-  // 5. Main idle + non-side-question background task (notFullyIdle: true, no /btw) -> beamActive === true
-  sqSnap = { conversationId: 'sq-289', status: 1, turns: [{ startStepIndex: 0 }] };
-  showSqDom = false;
-  summaries['conv-289'].notFullyIdle = true;
-  assert.equal(currentBeamActive(), 'true', 'real background task with notFullyIdle and no /btw must still light beam');
-
-  p.context.__agyPowertools.dispose();
-});
-
 
 test('PR #236: Linux viewport guard clamps overflowing X11 bounds and Base UI viewport metrics while ignoring zoom-out and non-Linux', () => {
   const createViewportPage = (platform, initialMetrics) => {
@@ -10934,18 +9318,17 @@ test('Issue #434: sidebar nav coexists with sibling third-party plugin at anchor
   p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
   p.context.__agyNativeAdapter.installPage = () => true;
   p.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, dispose() {} });
-  p.context.__agySidebarMonitor = () => ({ sync() {}, RunningGroup: () => null, dispose() {} });
   p.document.querySelector = sel => {
     if (sel === 'a[href="/customizations"]') return custLink;
     if (sel === '[data-testid="sidebar-navigation-items"]' && navIdentified) return navContainer;
     return null;
   };
-  p.context.__agyInitialSettings = { enabled: true, sidebarRunningGroup: true };
+  p.context.__agyInitialSettings = { enabled: true };
   vm.runInContext(source, p.context);
 
   assert.deepEqual(
     children.map(c => c.id || c.dataset?.agyPowertoolsRoot),
-    ['new-chat', 'cust', 'management', 'sidebar-running-group', 'settings', 'sidebar-native']
+    ['new-chat', 'cust', 'management', 'settings', 'sidebar-native']
   );
 
   // Third-party plugin (antigravity-pulse) inserts itself directly after /customizations
@@ -10961,7 +9344,7 @@ test('Issue #434: sidebar nav coexists with sibling third-party plugin at anchor
   assert.equal(insertCount, countBeforeTick, 'navContainer path must not swap or flicker against sibling plugin');
   assert.deepEqual(
     children.map(c => c.id || c.dataset?.agyPowertoolsRoot),
-    ['new-chat', 'cust', 'pulse-plugin', 'management', 'sidebar-running-group', 'settings', 'sidebar-native']
+    ['new-chat', 'cust', 'pulse-plugin', 'management', 'settings', 'sidebar-native']
   );
 
   // Fallback path (when sidebar-navigation-items marker is absent): still zero swaps
@@ -10971,7 +9354,7 @@ test('Issue #434: sidebar nav coexists with sibling third-party plugin at anchor
   assert.equal(insertCount, countBeforeTick, 'fallback parent path must not swap or flicker against sibling plugin');
   assert.deepEqual(
     children.map(c => c.id || c.dataset?.agyPowertoolsRoot),
-    ['new-chat', 'cust', 'pulse-plugin', 'management', 'sidebar-running-group', 'settings', 'sidebar-native']
+    ['new-chat', 'cust', 'pulse-plugin', 'management', 'settings', 'sidebar-native']
   );
 
   p.context.__agyPowertools.dispose();
@@ -11284,173 +9667,6 @@ test('Issue #447: composerHideVoiceButton toggles data-agy-hide-voice root attri
 
   p.context.__agyPowertools.dispose();
   assert.equal(p.document.documentElement.hasAttribute('data-agy-hide-voice'), false);
-});
-
-test('real sidebarMonitor retains blurred-finish chat after focus/switch even when running summary lags, and does not replay stale RPC execution after dismiss', async () => {
-  const p = page(true);
-  p.context.location.pathname = '/c/conv-focus-1';
-  let focused = true;
-  p.document.title = 'Antigravity';
-  p.document.hasFocus = () => focused;
-  const winListeners = new Map();
-  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, []); map.get(type).push(fn); };
-  p.context.window = { addEventListener: (type, fn) => addTo(winListeners, type, fn) };
-
-  vm.runInContext(readFileSync(new URL('../lib/native-sidebar-monitor.js', import.meta.url), 'utf8'), p.context);
-  const realFactory = p.context.__agySidebarMonitor;
-  let realMonitor = null;
-  let noteViewedCalls = 0;
-  p.context.__agySidebarMonitor = env => {
-    realMonitor = realFactory(env);
-    const origNote = realMonitor.noteViewedFinished;
-    realMonitor.noteViewedFinished = (...args) => {
-      noteViewedCalls++;
-      return origNote(...args);
-    };
-    return realMonitor;
-  };
-
-  let execStatus = 2;
-  let summaryRunning = true;
-  const summaries = {
-    'conv-focus-1': { status: 2, summary: 'Focus Chat' },
-    'conv-other-unread': { status: 1, summary: 'Other Unread', annotations: { markedAsUnread: true } }
-  };
-  p.context.__agyNativeAdapter.store = () => ({ getState: () => ({ trajectorySummaries: { summaries } }) });
-  p.context.__agyNativeAdapter.executionState = cid => ({ conversationId: cid, status: cid === 'conv-focus-1' ? execStatus : 1, notFullyIdle: cid === 'conv-focus-1' && execStatus === 2 });
-  p.context.__agyNativeAdapter.runningConversations = () => (summaryRunning
-    ? [{ id: 'conv-focus-1', title: 'Focus Chat', projectId: 'p1', projectName: 'Proj', status: 'running', activeSubagents: 0, stepCount: 3, updatedAtMs: 1000 }]
-    : []);
-  const collectUnread = (activeId, isFocused, extraIds) => {
-    const items = [{ id: 'conv-other-unread', title: 'Other Unread', projectId: 'p1', projectName: 'Proj', status: 'unread', activeSubagents: 0, stepCount: 1, updatedAtMs: 500 }];
-    if (extraIds) {
-      for (const id of extraIds) {
-        if (id === 'conv-focus-1' && !summaryRunning && !(id === activeId && isFocused)) {
-          items.push({ id, title: 'Focus Chat', projectId: 'p1', projectName: 'Proj', status: 'unread', activeSubagents: 0, stepCount: 3, updatedAtMs: 1000 });
-        }
-      }
-    }
-    return items;
-  };
-  p.context.__agyNativeAdapter.unreadConversations = collectUnread;
-  p.context.__agyNativeAdapter.unreadCount = (activeId, isFocused, extraIds) => collectUnread(activeId, isFocused, extraIds).length;
-  p.context.__agyNativeAdapter.conversationDirectory = () => ({
-    byId: { 'conv-focus-1': { id: 'conv-focus-1', title: 'Focus Chat', projectId: 'p1', projectName: 'Proj', archived: false, updatedAtMs: 1000 } }
-  });
-
-  let holdStateRpc = null;
-  let stateRev = 1;
-  p.context.__agyPowertoolsHost = raw => {
-    const req = JSON.parse(raw);
-    if (req.method === 'state' && holdStateRpc) {
-      const release = holdStateRpc;
-      holdStateRpc = null;
-      release(() => p.context.__agyPowertoolsReceive(req.id, {
-        conversationId: req.conversationId,
-        stateRev: ++stateRev,
-        turns: [{ turnNumber: stateRev, prompt: 'Hi', assistantPreview: 'Done' }]
-      }));
-      return;
-    }
-    queueMicrotask(() => {
-      if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, taskbarBadge: true, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true, sidebarRunningGroupKeepRead: true });
-      } else if (req.method === 'state') {
-        p.context.__agyPowertoolsReceive(req.id, { conversationId: req.conversationId, stateRev: ++stateRev, turns: [] });
-      } else {
-        p.context.__agyPowertoolsReceive(req.id, { ok: true });
-      }
-    });
-  };
-  p.context.__agyInitialSettings = { enabled: true, taskbarBadge: true, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true, sidebarRunningGroupKeepRead: true };
-  let panelsEnv = null;
-  p.context.__agyNativeAdapter.installPage = () => true;
-  p.context.__agyPanels = env => { panelsEnv = env; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
-
-  vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 30));
-  assert.ok(realMonitor);
-  assert.equal(p.document.title, '(1) Antigravity');
-
-  focused = false;
-  for (const fn of winListeners.get('blur') || []) fn();
-  execStatus = 1;
-  await panelsEnv.refreshState();
-  assert.equal(p.document.title, '(1) Antigravity');
-  focused = true;
-  for (const fn of winListeners.get('focus') || []) fn();
-  assert.equal(p.document.title, '(1) Antigravity');
-  assert.equal(realMonitor.getGroupItems().find(i => i.id === 'conv-focus-1')?.status, 'running');
-  p.context.location.pathname = '/c/conv-b';
-  summaryRunning = false;
-  summaries['conv-focus-1'] = { status: 1, summary: 'Focus Chat' };
-  realMonitor.sync(true);
-  assert.equal(realMonitor.getGroupItems().find(i => i.id === 'conv-focus-1')?.status, 'read');
-  realMonitor.clearRetained('conv-focus-1');
-
-  p.context.location.pathname = '/c/conv-focus-1';
-  execStatus = 2;
-  summaryRunning = true;
-  summaries['conv-focus-1'] = { status: 2, summary: 'Focus Chat' };
-  await panelsEnv.refreshState();
-  focused = false;
-  for (const fn of winListeners.get('blur') || []) fn();
-  execStatus = 1;
-  summaryRunning = false;
-  summaries['conv-focus-1'] = { status: 1, summary: 'Focus Chat' };
-  await panelsEnv.refreshState();
-  assert.equal(p.document.title, '(2) Antigravity');
-  focused = true;
-  for (const fn of winListeners.get('focus') || []) fn();
-  assert.equal(p.document.title, '(1) Antigravity');
-  assert.equal(realMonitor.getGroupItems().find(i => i.id === 'conv-focus-1')?.status, 'read');
-  realMonitor.clearRetained('conv-focus-1');
-
-  execStatus = 2;
-  summaryRunning = true;
-  summaries['conv-focus-1'] = { status: 2, summary: 'Focus Chat' };
-  await panelsEnv.refreshState();
-  focused = false;
-  for (const fn of winListeners.get('blur') || []) fn();
-  execStatus = 1;
-  await panelsEnv.refreshState();
-  p.context.location.pathname = '/c/conv-b';
-  focused = true;
-  await panelsEnv.refreshState();
-  p.context.location.pathname = '/c/conv-focus-1';
-  await panelsEnv.refreshState();
-  p.context.location.pathname = '/c/conv-b';
-  summaryRunning = false;
-  summaries['conv-focus-1'] = { status: 1, summary: 'Focus Chat' };
-  realMonitor.sync(true);
-  assert.equal(realMonitor.getGroupItems().find(i => i.id === 'conv-focus-1')?.status, 'read');
-  realMonitor.clearRetained('conv-focus-1');
-
-  p.context.location.pathname = '/c/conv-focus-1';
-  execStatus = 2;
-  summaryRunning = true;
-  summaries['conv-focus-1'] = { status: 2, summary: 'Focus Chat' };
-  let finishHeldRpc = null;
-  holdStateRpc = done => { finishHeldRpc = done; };
-  const refreshPromise = panelsEnv.refreshState();
-  await new Promise(r => setTimeout(r, 10));
-  assert.ok(finishHeldRpc, 'state RPC should be in flight with old running execution');
-  execStatus = 1;
-  summaryRunning = false;
-  summaries['conv-focus-1'] = { status: 1, summary: 'Focus Chat' };
-  for (const fn of winListeners.get('focus') || []) fn();
-  assert.equal(realMonitor.getGroupItems().find(i => i.id === 'conv-focus-1')?.status, 'read');
-  realMonitor.clearRetained('conv-focus-1');
-  realMonitor.sync(true);
-  assert.equal(realMonitor.getGroupItems().some(i => i.id === 'conv-focus-1'), false);
-  const callsBeforeStaleRpc = noteViewedCalls;
-  finishHeldRpc();
-  await refreshPromise;
-  for (const fn of winListeners.get('focus') || []) fn();
-  assert.equal(noteViewedCalls - callsBeforeStaleRpc, 0, 'stale RPC return must not trigger a duplicate completion notification');
-  assert.equal(realMonitor.getGroupItems().some(i => i.id === 'conv-focus-1'), false);
-
-  p.context.__agyPowertools.dispose();
 });
 
 test('Issue #470: toggling localizeHostUi updates localizer without changing Powertools language', async () => {

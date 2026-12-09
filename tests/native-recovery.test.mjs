@@ -159,13 +159,12 @@ test('isSwarmTarget and startNativeIntegration localize Swarm plugin iframes and
     assert.equal(swarmClosed, true);
     const cleanup = [];
     const context = {
-      __agyApplyCustomCss: (...args) => cleanup.push(['css', ...args]),
       __agyLocalization: { dispose: () => cleanup.push(['i18n']) }
     };
     for (const { method, params } of swarmClientCalls.slice(beforeStop)) {
       if (method === 'Runtime.evaluate') runInNewContext(params.expression, context);
     }
-    assert.deepEqual(cleanup, [['css', '', false], ['i18n']]);
+    assert.deepEqual(cleanup, [['i18n']]);
     assert.ok(swarmClientCalls.some(c => c.method === 'Page.removeScriptToEvaluateOnNewDocument' && c.params?.identifier === 'swarm-script-1'));
   } finally {
     globalThis.fetch = originalFetch;

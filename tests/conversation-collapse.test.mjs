@@ -413,7 +413,6 @@ test('Issue #218 defaults are off with zero conversation-view observer/listeners
   view.append(trigger, mcp.step);
 
   h.boot();
-  assert.equal(h.context.__agyPowertools.settings.sidebarTitleContext, false);
   assert.equal(h.context.__agyPowertools.settings.autoExpandThinking, false);
   assert.equal(h.context.__agyPowertools.settings.autoCollapseMcpTools, false);
   assert.equal(h.context.k0, h.originalK0, 'must never monkey-patch globalThis.k0');
@@ -426,8 +425,7 @@ test('Issue #218 defaults are off with zero conversation-view observer/listeners
   // Verify densityStyle includes PR #216 title prefix rule and panels include new toggles without forbidden dots
   const styleEls = h.document.head.children.filter(el => el.dataset?.agyDensityStyle === '');
   assert.equal(styleEls.length, 1);
-  assert.match(styleEls[0].textContent, /\[data-agy-sidebar-title-prefix\]::before\{content:attr\(data-agy-sidebar-title-prefix\);color:var\(--muted-foreground\);opacity:\.78;font-weight:var\(--agy-fw-normal,400\);font-variant-numeric:tabular-nums;margin-right:6px\}/);
-  assert.match(panelsSrc, /id:'sidebarTitleContext'/);
+  assert.ok(styleEls[0].textContent.includes('[data-agy-keep-outline]'), 'density style must include keep-outline rule');
   assert.match(panelsSrc, /id:'autoExpandThinking'/);
   assert.match(panelsSrc, /id:'autoCollapseMcpTools'/);
   h.context.__agyPowertools.dispose();

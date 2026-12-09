@@ -7,11 +7,8 @@ import { join, resolve } from 'node:path';
 import { atomicJson, installationPaths } from '../lib/lifecycle.mjs';
 import { collectPackage, writePackage } from '../lib/package.mjs';
 import {
-  appendAutoAllowLog,
   nativeBundleHash,
   nativeSource,
-  readAutoAllowLog,
-  sanitizeAutoAllowLogEntry,
   startNativeIntegration
 } from '../lib/native-host.mjs';
 import { createSettingsStore, SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
@@ -79,13 +76,12 @@ function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Anti
   };
 }
 
-test('nativeSource parses cleanly with vm.Script, exports project dashboard helpers, and inlines auto-allow helpers', () => {
+test('nativeSource parses cleanly with vm.Script, exports project dashboard helpers, and no longer inlines auto-allow helpers', () => {
   const origin = 'https://127.0.0.1:5000';
   const source = nativeSource(origin, ['sampleNativeName']);
   assert.doesNotThrow(() => new vm.Script(source));
-  assert.ok(source.includes('function installAutoAllow('));
-  assert.ok(source.includes('function classifyApprovalCard('));
-  assert.ok(source.includes('function sanitizeAutoAllowLogEntry('));
+  assert.equal(source.includes('function installAutoAllow('), false);
+  assert.equal(source.includes('function installSidebarFolderDrop('), false);
   assert.ok(source.includes('projectIdentity,summarizeProjects,distributionProjects'));
 
   // Execute only the dashboard/helper bootstrap IIFE to verify runtime exports
@@ -123,88 +119,6 @@ test('nativeSource parses cleanly with vm.Script, exports project dashboard help
     for (const dot of ['\u00b7', '\u2022', '\u2027', '\u30fb']) {
       assert.equal(content.includes(dot), false, `${rel} must not contain forbidden middle dot`);
     }
-  }
-});
-
-test('autoAllow.log / autoAllow.history RPCs sanitize entries, rotate JSONL at 200 lines, and reject invalid events', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-host-autoallow-'));
-  const portFile = join(dir, 'port');
-  writeFileSync(portFile, '12391\n');
-  const originalFetch = globalThis.fetch;
-  const targets = [
-    { id: 'local-1', type: 'page', title: 'Local - Antigravity', url: 'https://127.0.0.1:5031/c/c-1', webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/local' }
-  ];
-  globalThis.fetch = async () => ({ json: async () => targets });
-  const mock = createMockCdpClient({ origin: 'https://127.0.0.1:5031' });
-  let stop;
-  try {
-    stop = startNativeIntegration({
-      portFile,
-      dataDir: dir,
-      onStatus() {},
-      parseSessionData: id => ({ conversationId: id, contextWindow: { usedTokens: 0, maxTokens: 1000, models: [] }, telemetry: {}, turns: [], requests: [], errors: [], progress: { status: 'complete', tasks: [] } }),
-      discover: async () => ['sampleNativeName'],
-      connect: async () => mock.client
-    });
-    await stop.ready;
-    await mock.attachContext();
-
-    // Empty history initially
-    const emptyHist = await mock.rpc(1, { method: 'autoAllow.history' });
-    assert.deepEqual(emptyHist, { ok: true, items: [] });
-
-    // Invalid event rejected cleanly
-    const bad = await mock.rpc(2, { method: 'autoAllow.log', entry: { event: 'unknown-event' } });
-    assert.deepEqual(bad, { ok: false, entry: null });
-
-    // Valid entry strips control characters and forbidden middle dots
-    const logged = await mock.rpc(3, {
-      method: 'autoAllow.log',
-      entry: {
-        event: 'approved',
-        conversationId: 'conv-1',
-        mode: 'options',
-        scope: 'once',
-        optionKind: 'once',
-        turboOnly: true,
-        attempt: 1,
-        optionText: 'Yes, allow once\n\u00b7clean',
-        promptSummary: 'Run\r\ncommand \u2022 safe'
-      }
-    });
-    assert.equal(logged.ok, true);
-    assert.equal(logged.entry.event, 'approved');
-    assert.equal(logged.entry.conversationId, 'conv-1');
-    assert.equal(logged.entry.optionText.includes('\u00b7'), false);
-    assert.equal(logged.entry.promptSummary.includes('\u2022'), false);
-    assert.equal(logged.entry.promptSummary.includes('\n'), false);
-
-    // Direct helper export sanity
-    assert.equal(sanitizeAutoAllowLogEntry({ event: 'skipped', reason: 'not-turbo' }).event, 'skipped');
-
-    // Fill 205 entries to verify rotation to latest 200
-    for (let i = 0; i < 205; i++) {
-      appendAutoAllowLog(dir, { event: 'skipped', reason: 'not-turbo', promptSummary: `entry-${i}` });
-    }
-    const allStored = readAutoAllowLog(dir, { limit: 0 });
-    assert.equal(allStored.length, 200);
-    assert.equal(allStored[0].promptSummary, 'entry-5');
-    assert.equal(allStored.at(-1).promptSummary, 'entry-204');
-
-    const hist5 = await mock.rpc(4, { method: 'autoAllow.history', limit: 5 });
-    assert.equal(hist5.ok, true);
-    assert.equal(hist5.items.length, 5);
-    assert.equal(hist5.items[0].promptSummary, 'entry-200');
-    assert.equal(hist5.items[4].promptSummary, 'entry-204');
-
-    // Limit > 200 clamped cleanly
-    const histMax = await mock.rpc(5, { method: 'autoAllow.history', limit: 999 });
-    assert.equal(histMax.ok, true);
-    assert.equal(histMax.items.length, 200);
-  } finally {
-    await stop?.();
-    globalThis.fetch = originalFetch;
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -347,82 +261,4 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
   }
 });
 
-test('local and SSH windows share animation settings', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-motion-windows-'));
-  const portFile = join(dir, 'port');
-  writeFileSync(portFile, '12349\n');
-  const originalFetch = globalThis.fetch;
-  const localOrigin = 'https://127.0.0.1:5021';
-  const sshOrigin = 'https://127.0.0.1:5022';
-  const local = createMockCdpClient({ origin: localOrigin });
-  const ssh = createMockCdpClient({ origin: sshOrigin, sshKind: 'ssh', sshHost: 'myserver' });
-  globalThis.fetch = async () => ({ json: async () => [
-    { id: 'local', type: 'page', title: 'Local - Antigravity', url: localOrigin + '/c/local', webSocketDebuggerUrl: 'ws://127.0.0.1:12349/devtools/page/local' },
-    { id: 'ssh', type: 'page', title: 'Remote - Antigravity (SSH: myserver)', url: sshOrigin + '/c/remote', webSocketDebuggerUrl: 'ws://127.0.0.1:12349/devtools/page/ssh' }
-  ] });
 
-  let stop;
-  try {
-    stop = startNativeIntegration({
-      portFile, dataDir: dir, onStatus() {},
-      parseSessionData: () => ({}),
-      discover: async () => ['sampleNativeName'],
-      connect: async endpoint => (endpoint.endsWith('/ssh') ? ssh : local).client
-    });
-    await stop.ready;
-    await Promise.all([local.attachContext(), ssh.attachContext()]);
-    assert.equal((await local.rpc(1, { method: 'settings.set', settings: { animationFps: 45 } })).animationFps, 45);
-    assert.equal((await ssh.rpc(2, { method: 'settings.set', settings: { animationFps: 15 } })).animationFps, 15);
-    for (const window of [local, ssh]) {
-      assert.ok(window.client.evals.includes('globalThis.__agyPowertools?.setAnimationFps?.(45)'));
-      assert.ok(window.client.evals.includes('globalThis.__agyPowertools?.setAnimationFps?.(15)'));
-    }
-  } finally {
-    await stop?.();
-    globalThis.fetch = originalFetch;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-
-test('settings RPCs synchronize installed MCP and skills', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'agy-optional-settings-'));
-  const paths = installationPaths(home);
-  let stop;
-  t.after(async () => { await stop?.(); rmSync(home, { recursive: true, force: true }); });
-  const receipt = writePackage(collectPackage(resolve('.')), paths.installed);
-  atomicJson(join(paths.installed, '.agy-install.json'), receipt);
-  mkdirSync(paths.data, { recursive: true });
-  const origin = 'https://127.0.0.1:5031';
-  const mock = createMockCdpClient({ origin });
-  const portFile = join(paths.data, 'debug-port');
-  writeFileSync(portFile, '7654\n');
-  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [
-    { id: 'optional-settings', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:7654/devtools/page/local' }
-  ] }));
-  stop = startNativeIntegration({
-    home, pluginDir: paths.installed, dataDir: paths.data, portFile,
-    parseSessionData: async () => null, onStatus() {}, wsl: false,
-    discover: async () => ['sampleNativeName'], connect: async () => mock.client
-  });
-  await stop.ready;
-  await mock.attachContext();
-  const installed = path => existsSync(join(paths.installed, path));
-  assert.equal(installed('mcp_config.json'), false);
-  assert.equal(installed('rules/AGENTS.md'), false);
-  await mock.rpc(1, { method: 'settings.set', settings: { externalSubagents: true } });
-  assert.equal(installed('mcp_config.json'), true);
-  assert.equal(installed('skills/external-subagent/SKILL.md'), true);
-  assert.equal(installed('rules/AGENTS.md'), false);
-  const imported = await mock.rpc(2, { method: 'settings.import', payload: {
-    format: SETTINGS_EXPORT_FORMAT, schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-    settings: { responseBranch: false }
-  } });
-  assert.equal(imported.settings.responseBranch, false);
-  assert.equal(installed('skills/branch-session/SKILL.md'), false);
-  assert.equal(installed('rules/AGENTS.md'), false);
-  await mock.rpc(3, { method: 'settings.reset' });
-  assert.equal(installed('mcp_config.json'), false);
-  assert.equal(installed('skills/external-subagent/SKILL.md'), false);
-  assert.equal(installed('skills/branch-session/SKILL.md'), true);
-});

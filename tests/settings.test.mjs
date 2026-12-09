@@ -4,10 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  AUTO_ALLOW_SCOPES,
   AUTO_COLLAPSE_MCP_MODES,
   AUTO_SWITCH_QUOTA_GROUPS,
-  COMPOSER_HALO_TONES,
   COMPOSER_INDICATOR_TONES,
   createSettingsStore,
   DEFAULT_SETTINGS,
@@ -22,7 +20,6 @@ import {
   SETTINGS_EXPORT_FORMAT,
   SETTINGS_EXPORT_SCHEMA_VERSION,
   SETTINGS_IMPORT_MAX_BYTES,
-  SIDEBAR_BEAM_STYLES,
   SUPPORTED_LANGUAGES,
   THINKING_DISPLAY_MODES,
   THINKING_TRANSLATE_ENGINES,
@@ -51,8 +48,6 @@ test('settings persist, merge safely, and reject unknown options without changin
   try {
     const store = createSettingsStore(directory);
     assert.deepEqual(store.get(), DEFAULT_SETTINGS);
-    assert.equal(DEFAULT_SETTINGS.customCssEnabled, false);
-    assert.equal(store.get().customCssEnabled, false);
     store.set({ customFont: '  Maple Mono NF CN  ' });
     assert.equal(createSettingsStore(directory).get().customFont, 'Maple Mono NF CN');
     for (const weight of [300,400,500,600,700,0]) {
@@ -69,16 +64,6 @@ test('settings persist, merge safely, and reject unknown options without changin
     assert.equal(store.get().customFont, '');
     store.set({ compact: false, timing: false });
     assert.equal(createSettingsStore(directory).get().compact, false);
-    assert.equal(store.get().userBubbleTint, false);
-    assert.equal(store.get().userBubblePreset, 'accent');
-    assert.equal(store.get().userBubbleColor, '#2F75C3');
-    assert.equal(store.get().userBubbleStrength, 20);
-    store.set({ userBubbleTint: true, userBubblePreset: 'sage', userBubbleColor: '#3d7a64', userBubbleStrength: 100 });
-    assert.equal(store.get().userBubbleTint, true);
-    assert.equal(store.get().userBubblePreset, 'sage');
-    assert.equal(store.get().userBubbleColor, '#3D7A64');
-    assert.equal(store.get().userBubbleStrength, 100);
-    store.set({ userBubbleTint: false, userBubblePreset: 'accent', userBubbleColor: '#2F75C3', userBubbleStrength: 20 });
     assert.equal(store.get().overviewQuota, false);
     assert.equal(store.get().overviewCodexQuota, false);
     store.set({ overviewCodexQuota: true });
@@ -95,43 +80,22 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ titlebarQuickPanel: true });
     assert.equal(store.get().titlebarQuickPanel, true);
     store.set({ titlebarQuickPanel: false });
-    assert.equal(store.get().composerQuotaHalo, false);
-    assert.equal(store.get().composerQuotaHaloWindow, 'auto');
-    assert.equal(store.get().composerQuotaHaloTone, 'semantic');
     assert.equal(store.get().composerIndicatorTone, 'semantic');
     assert.equal(store.get().composerIndicatorCompact, false);
     assert.equal(store.get().composerQuota, false);
     assert.equal(store.get().composerQuotaWindow, 'auto');
     assert.deepEqual([...COMPOSER_INDICATOR_TONES], ['semantic', 'muted']);
-    assert.deepEqual([...COMPOSER_HALO_TONES], ['semantic', 'monochrome']);
-    assert.equal(store.get().composerWorkingBeam, false);
-    assert.equal(store.get().composerWorkingBeamPalette, 'gemini');
-    assert.equal(store.get().composerWorkingBeamSpeed, 100);
-    assert.equal(store.get().composerWorkingBeamThickness, 100);
-    store.set({ overviewQuota: true, composerQuota: true, composerQuotaWindow: 'weekly', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuotaHalo: true, composerQuotaHaloWindow: 'weekly', composerQuotaHaloTone: 'monochrome', composerWorkingBeam: true, composerWorkingBeamPalette: 'aurora', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60 });
+    store.set({ overviewQuota: true, composerQuota: true, composerQuotaWindow: 'weekly', composerIndicatorTone: 'muted', composerIndicatorCompact: true });
     assert.equal(store.get().overviewQuota, true);
     assert.equal(store.get().composerQuota, true);
     assert.equal(store.get().composerQuotaWindow, 'weekly');
     assert.equal(store.get().composerIndicatorTone, 'muted');
     assert.equal(store.get().composerIndicatorCompact, true);
-    assert.equal(store.get().composerQuotaHalo, true);
-    assert.equal(store.get().composerQuotaHaloWindow, 'weekly');
-    assert.equal(store.get().composerQuotaHaloTone, 'monochrome');
-    assert.equal(store.get().composerWorkingBeam, true);
-    assert.equal(store.get().composerWorkingBeamPalette, 'aurora');
-    assert.equal(store.get().composerWorkingBeamSpeed, 150);
-    assert.equal(store.get().composerWorkingBeamThickness, 60);
-    store.set({ composerQuotaWindow: '5h', composerQuotaHaloWindow: '5h', composerWorkingBeamPalette: 'quota', composerWorkingBeamSpeed: 25, composerWorkingBeamThickness: 25 });
+    store.set({ composerQuotaWindow: '5h' });
     assert.equal(store.get().composerQuotaWindow, '5h');
-    assert.equal(store.get().composerQuotaHaloWindow, '5h');
-    assert.equal(store.get().composerWorkingBeamPalette, 'quota');
-    assert.equal(store.get().composerWorkingBeamSpeed, 25);
-    assert.equal(store.get().composerWorkingBeamThickness, 25);
-    store.set({ composerQuotaWindow: 'both', composerWorkingBeamSpeed: 200, composerWorkingBeamThickness: 200 });
+    store.set({ composerQuotaWindow: 'both' });
     assert.equal(store.get().composerQuotaWindow, 'both');
-    assert.equal(store.get().composerWorkingBeamSpeed, 200);
-    assert.equal(store.get().composerWorkingBeamThickness, 200);
-    store.set({ overviewQuota: false, composerQuota: false, composerQuotaWindow: 'auto', composerIndicatorTone: 'semantic', composerIndicatorCompact: false, composerQuotaHalo: false, composerQuotaHaloWindow: 'auto', composerQuotaHaloTone: 'semantic', composerWorkingBeam: false, composerWorkingBeamPalette: 'gemini', composerWorkingBeamSpeed: 100, composerWorkingBeamThickness: 100 });
+    store.set({ overviewQuota: false, composerQuota: false, composerQuotaWindow: 'auto', composerIndicatorTone: 'semantic', composerIndicatorCompact: false });
     assert.equal(store.get().messageEdit, true);
     assert.equal(store.get().fileContextMenu, true);
     assert.equal(store.get().macAutoRelaunch, true);
@@ -142,14 +106,6 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ sshCommandPaste: false });
     assert.equal(store.get().sshCommandPaste, false);
     store.set({ sshCommandPaste: true });
-    assert.equal(store.get().sidebarFolderDrop, true);
-    store.set({ sidebarFolderDrop: false });
-    assert.equal(store.get().sidebarFolderDrop, false);
-    store.set({ sidebarFolderDrop: true });
-    assert.equal(store.get().sidebarFolderDropPin, false);
-    store.set({ sidebarFolderDropPin: true });
-    assert.equal(store.get().sidebarFolderDropPin, true);
-    store.set({ sidebarFolderDropPin: false });
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'sessionSearch'), false);
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'externalNativeWakeup'), false);
     assert.equal(DEFAULT_SETTINGS.turnMeta, false);
@@ -174,28 +130,6 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ sidebarProjectLimit: 3 }); assert.equal(store.get().sidebarProjectLimit, 3);
     store.set({ sidebarProjectLimit: -1 }); assert.equal(store.get().sidebarProjectLimit, -1);
     store.set({ sidebarProjectLimit: 0 });
-    assert.deepEqual([...SIDEBAR_BEAM_STYLES], ['sweep', 'pulse-inner', 'pulse-outside']);
-    assert.equal(store.get().sidebarRunningBeam, false);
-    assert.equal(store.get().sidebarRunningBeamPalette, 'sync');
-    assert.equal(store.get().sidebarRunningBeamStyle, 'sweep');
-    assert.equal(store.get().sidebarRunningBeamSpeed, 100);
-    assert.equal(store.get().sidebarHideNativeSpinner, true);
-    assert.equal(store.get().sidebarRunningGroup, false);
-    assert.equal(store.get().sidebarRunningGroupKeepUnread, false);
-    store.set({ sidebarRunningBeam: true, sidebarRunningBeamPalette: 'neon', sidebarRunningBeamStyle: 'pulse-inner', sidebarRunningBeamSpeed: 150, sidebarHideNativeSpinner: false, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true });
-    assert.equal(store.get().sidebarRunningBeam, true);
-    assert.equal(store.get().sidebarRunningBeamPalette, 'neon');
-    assert.equal(store.get().sidebarRunningBeamStyle, 'pulse-inner');
-    assert.equal(store.get().sidebarRunningBeamSpeed, 150);
-    assert.equal(store.get().sidebarHideNativeSpinner, false);
-    assert.equal(store.get().sidebarRunningGroup, true);
-    assert.equal(store.get().sidebarRunningGroupKeepUnread, true);
-    store.set({ sidebarRunningBeamStyle: 'pulse-outside', sidebarRunningBeamSpeed: 25 });
-    assert.equal(store.get().sidebarRunningBeamStyle, 'pulse-outside');
-    assert.equal(store.get().sidebarRunningBeamSpeed, 25);
-    store.set({ sidebarRunningBeamSpeed: 200 });
-    assert.equal(store.get().sidebarRunningBeamSpeed, 200);
-    store.set({ sidebarRunningBeam: false, sidebarRunningBeamPalette: 'sync', sidebarRunningBeamStyle: 'sweep', sidebarRunningBeamSpeed: 100, sidebarHideNativeSpinner: true, sidebarRunningGroup: false, sidebarRunningGroupKeepUnread: false });
     assert.equal(DEFAULT_SETTINGS.overviewRange, 'weeklyQuota');
     assert.equal(store.get().overviewRange, 'weeklyQuota');
     store.set({ overviewRange: '24h' }); assert.equal(store.get().overviewRange, '24h');
@@ -229,7 +163,7 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({contextLimit:256000});assert.equal(store.get().contextLimit,256000);
     store.set({contextLimit:0});assert.equal(store.get().contextLimit,0);
     const before = readFileSync(join(directory, 'settings.json'), 'utf8');
-    for (const value of [{ compact: 'false' }, { pinOverview: 'yes' }, { pinOverview: 1 }, { turnMeta: 'yes' }, { userBubbleTint: 'yes' }, { userBubblePreset: 'neon' }, { userBubbleColor: 'red' }, { userBubbleColor: '#123;color:red' }, { userBubbleStrength: 5 }, { userBubbleStrength: 105 }, { userBubbleStrength: 20.5 }, { sidebarFolderDrop: 'yes' }, { sidebarFolderDropPin: 'yes' }, { composerQuotaWindow: '1d' }, { composerQuotaWindow: true }, { composerQuotaHaloWindow: '1d' }, { composerQuotaHaloTone: 'neon' }, { composerIndicatorTone: 'mono' }, { composerIndicatorCompact: 'yes' }, { composerQuota: 1 }, { composerWorkingBeamSpeed: 20 }, { composerWorkingBeamSpeed: 205 }, { composerWorkingBeamSpeed: 100.5 }, { composerWorkingBeamSpeed: '100' }, { composerWorkingBeamThickness: 20 }, { composerWorkingBeamThickness: 205 }, { composerWorkingBeamThickness: 100.5 }, { composerWorkingBeamThickness: '100' }, { sidebarRunningBeam: 'yes' }, { sidebarRunningBeamPalette: 'quota' }, { sidebarRunningBeamStyle: 'pulse' }, { sidebarRunningBeamStyle: 'orbit' }, { sidebarRunningBeamStyle: 123 }, { sidebarRunningBeamSpeed: 20 }, { sidebarRunningBeamSpeed: 205 }, { sidebarRunningBeamSpeed: 100.5 }, { sidebarRunningBeamSpeed: '100' }, { sidebarHideNativeSpinner: 1 }, { sidebarRunningGroup: 'on' }, { sidebarRunningGroupKeepUnread: 'on' }, { unknown: true }, { toString: false }, {language:'invalid'}, {overviewRange:'custom'}, {overviewRange:'invalid'}, {pricingMode:'batch'}, {pricingMode:true}, {tokenUnit:'metric'}, {tokenUnit:1}, {currency:'ZZZ'}, {currency:'cny'}, {cnyRate:7.2}, {accountViewMode:'grid'}, {accountQuotaWindow:'1h'}, {hideClaudeQuota:'yes'}, {proxyUrl:'ftp://127.0.0.1:21'}, {proxyUrl:'http://127.0.0.1:7897;calc'}, {proxyBypass:'localhost"bad'}, {contextLimit:999999}, []]) assert.throws(() => store.set(value), /设置/);
+    for (const value of [{ compact: 'false' }, { pinOverview: 'yes' }, { pinOverview: 1 }, { turnMeta: 'yes' }, { composerQuotaWindow: '1d' }, { composerQuotaWindow: true }, { composerIndicatorTone: 'mono' }, { composerIndicatorCompact: 'yes' }, { composerQuota: 1 }, { unknown: true }, { toString: false }, {language:'invalid'}, {overviewRange:'custom'}, {overviewRange:'invalid'}, {pricingMode:'batch'}, {pricingMode:true}, {tokenUnit:'metric'}, {tokenUnit:1}, {currency:'ZZZ'}, {currency:'cny'}, {cnyRate:7.2}, {accountViewMode:'grid'}, {accountQuotaWindow:'1h'}, {hideClaudeQuota:'yes'}, {proxyUrl:'ftp://127.0.0.1:21'}, {proxyUrl:'http://127.0.0.1:7897;calc'}, {proxyBypass:'localhost"bad'}, {contextLimit:999999}, []]) assert.throws(() => store.set(value), /设置/);
     assert.equal(readFileSync(join(directory, 'settings.json'), 'utf8'), before);
     store.set(DEFAULT_SETTINGS); assert.deepEqual(store.get(), DEFAULT_SETTINGS);
     store.set({ compact: false, language: DEFAULT_SETTINGS.language === 'en' ? 'zh-CN' : 'en' });
@@ -284,8 +218,7 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
     multiAccount: true,
     autoSwitchAccount: true,
     compact: false,
-    customFont: '  Maple Mono NF CN  ',
-    userBubbleColor: '#3d7a64'
+    customFont: '  Maple Mono NF CN  '
   }, { pluginVersion: '2.17.0' });
 
   assert.equal(exported.format, SETTINGS_EXPORT_FORMAT);
@@ -294,7 +227,6 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
   assert.ok(!Number.isNaN(Date.parse(exported.exportedAt)));
   assert.equal(exported.settings.compact, false);
   assert.equal(exported.settings.customFont, 'Maple Mono NF CN');
-  assert.equal(exported.settings.userBubbleColor, '#3D7A64');
   for (const key of NON_PORTABLE_SETTING_KEYS) {
     assert.equal(Object.hasOwn(exported.settings, key), false, `exported settings must exclude ${key}`);
   }
@@ -303,49 +235,32 @@ test('exportSettingsPayload excludes non-portable keys (Issue #88)', () => {
     Object.keys(DEFAULT_SETTINGS).length - NON_PORTABLE_SETTING_KEYS.size
   );
 
-  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, sidebarRunningBeamStyle: 'pulse-outside', composerWorkingBeamSpeed: 150, composerWorkingBeamThickness: 60, sidebarRunningBeamSpeed: 75, tokenUnit: 'zh', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', composerQuotaHaloTone: 'monochrome', pinOverview: true });
-  assert.equal(cleanExport.settings.sidebarRunningBeamStyle, 'pulse-outside');
-  assert.equal(cleanExport.settings.composerWorkingBeamSpeed, 150);
-  assert.equal(cleanExport.settings.composerWorkingBeamThickness, 60);
-  assert.equal(cleanExport.settings.sidebarRunningBeamSpeed, 75);
+  const cleanExport = exportSettingsPayload({ ...DEFAULT_SETTINGS, tokenUnit: 'zh', composerIndicatorTone: 'muted', composerIndicatorCompact: true, composerQuota: true, composerQuotaWindow: 'both', pinOverview: true });
   assert.equal(cleanExport.settings.tokenUnit, 'zh');
   assert.equal(Object.hasOwn(cleanExport.settings, 'currency'), false);
   assert.equal(cleanExport.settings.composerIndicatorTone, 'muted');
   assert.equal(cleanExport.settings.composerIndicatorCompact, true);
   assert.equal(cleanExport.settings.composerQuota, true);
   assert.equal(cleanExport.settings.composerQuotaWindow, 'both');
-  assert.equal(cleanExport.settings.composerQuotaHaloTone, 'monochrome');
   assert.equal(cleanExport.settings.pinOverview, true);
   assert.equal(Object.hasOwn(cleanExport.settings, 'cnyRate'), false);
 
-  // Roundtrip sidebarRunningBeamStyle + beam speeds + tokenUnit + Issue #114/#115/#116 keys through sanitizeImportedSettings; legacy keys are cleanly skipped
   const beamRoundtrip = sanitizeImportedSettings(JSON.stringify({ ...cleanExport, settings: { ...cleanExport.settings, cnyRate: 7.2 } }));
-  assert.equal(beamRoundtrip.patch.sidebarRunningBeamStyle, 'pulse-outside');
-  assert.equal(beamRoundtrip.patch.composerWorkingBeamSpeed, 150);
-  assert.equal(beamRoundtrip.patch.composerWorkingBeamThickness, 60);
-  assert.equal(beamRoundtrip.patch.sidebarRunningBeamSpeed, 75);
   assert.equal(beamRoundtrip.patch.tokenUnit, 'zh');
   assert.equal(beamRoundtrip.patch.composerIndicatorTone, 'muted');
   assert.equal(beamRoundtrip.patch.composerIndicatorCompact, true);
   assert.equal(beamRoundtrip.patch.composerQuota, true);
   assert.equal(beamRoundtrip.patch.composerQuotaWindow, 'both');
-  assert.equal(beamRoundtrip.patch.composerQuotaHaloTone, 'monochrome');
   assert.equal(beamRoundtrip.patch.pinOverview, true);
   assert.equal(Object.hasOwn(beamRoundtrip.patch, 'cnyRate'), false);
   assert.ok(beamRoundtrip.skippedKeys.includes('cnyRate'));
-  const beamInnerImport = sanitizeImportedSettings({
+  const badImport = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
-    settings: { sidebarRunningBeamStyle: 'pulse-inner' }
+    settings: { tokenUnit: 'invalid', currency: 'ZZZ', cnyRate: 7.2, composerIndicatorTone: 'bright', composerIndicatorCompact: 'yes', composerQuota: 1, composerQuotaWindow: '1d', pinOverview: 'yes', compact: true }
   });
-  assert.deepEqual(beamInnerImport.patch, { sidebarRunningBeamStyle: 'pulse-inner' });
-  const beamBadImport = sanitizeImportedSettings({
-    format: SETTINGS_EXPORT_FORMAT,
-    schemaVersion: 1,
-    settings: { sidebarRunningBeam: true, sidebarRunningBeamStyle: 'invalid-style', composerWorkingBeamSpeed: 10, composerWorkingBeamThickness: 10, sidebarRunningBeamSpeed: 250, tokenUnit: 'invalid', currency: 'ZZZ', cnyRate: 7.2, composerIndicatorTone: 'bright', composerQuotaHaloTone: 'rainbow', composerIndicatorCompact: 'yes', composerQuota: 1, composerQuotaWindow: '1d', pinOverview: 'yes' }
-  });
-  assert.deepEqual(beamBadImport.patch, { sidebarRunningBeam: true });
-  assert.deepEqual(beamBadImport.skippedKeys.sort(), ['cnyRate', 'composerIndicatorCompact', 'composerIndicatorTone', 'composerQuota', 'composerQuotaHaloTone', 'composerQuotaWindow', 'composerWorkingBeamSpeed', 'composerWorkingBeamThickness', 'currency', 'pinOverview', 'sidebarRunningBeamSpeed', 'sidebarRunningBeamStyle', 'tokenUnit']);
+  assert.deepEqual(badImport.patch, { compact: true });
+  assert.deepEqual(badImport.skippedKeys.sort(), ['cnyRate', 'composerIndicatorCompact', 'composerIndicatorTone', 'composerQuota', 'composerQuotaWindow', 'currency', 'pinOverview', 'tokenUnit']);
 });
 
 test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/invalid keys, and rejects bad payloads (Issue #88)', () => {
@@ -361,21 +276,17 @@ test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/in
       compact: false,
       language: 'ja',
       customFont: '  Fira Code  ',
-      userBubbleColor: '#1a2b3c',
       futureSettingV99: 'hello',
       compactInvalidType: 123,
-      customFontWeight: 999,
-      userBubbleStrength: 500
+      customFontWeight: 999
     }
   });
   const res = sanitizeImportedSettings(rawJson);
-  assert.equal(res.appliedCount, 4);
-  assert.deepEqual(res.importedKeys.sort(), ['compact', 'customFont', 'language', 'userBubbleColor']);
+  assert.equal(res.appliedCount, 3);
   assert.deepEqual(res.patch, {
     compact: false,
     language: 'ja',
-    customFont: 'Fira Code',
-    userBubbleColor: '#1A2B3C'
+    customFont: 'Fira Code'
   });
   assert.deepEqual(res.skippedKeys.sort(), [
     'autoSwitchAccount',
@@ -383,8 +294,7 @@ test('sanitizeImportedSettings validates envelope, skips non-portable/unknown/in
     'customFontWeight',
     'enabled',
     'futureSettingV99',
-    'multiAccount',
-    'userBubbleStrength'
+    'multiAccount'
   ]);
 
   // 2. Plain object input also accepted; invalid values are skipped
@@ -973,50 +883,6 @@ test('External subagent settings default safely, validate externalCodexEffort an
   }
 });
 
-test('sidebarRunningGroupKeepUnread defaults off, validates booleans, and stays portable across export/import', () => {
-  assert.equal(DEFAULT_SETTINGS.sidebarRunningGroupKeepUnread, false);
-  assert.equal(NON_PORTABLE_SETTING_KEYS.has('sidebarRunningGroupKeepUnread'), false);
-
-  const dir = mkdtempSync(join(tmpdir(), 'agy-settings-keep-unread-'));
-  try {
-    const store = createSettingsStore(dir);
-    assert.equal(store.get().sidebarRunningGroupKeepUnread, false);
-    assert.equal(store.set({ sidebarRunningGroupKeepUnread: true }).sidebarRunningGroupKeepUnread, true);
-    assert.equal(createSettingsStore(dir).get().sidebarRunningGroupKeepUnread, true);
-
-    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
-    for (const bad of [
-      { sidebarRunningGroupKeepUnread: 'on' },
-      { sidebarRunningGroupKeepUnread: 1 },
-      { sidebarRunningGroupKeepUnread: null }
-    ]) {
-      assert.throws(() => store.set(bad), /设置/, `expected throw for ${JSON.stringify(bad)}`);
-    }
-    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
-
-    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.18.0' });
-    assert.equal(exported.settings.sidebarRunningGroupKeepUnread, true);
-
-    const imported = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { sidebarRunningGroupKeepUnread: true }
-    });
-    assert.deepEqual(imported.patch, { sidebarRunningGroupKeepUnread: true });
-    assert.deepEqual(imported.skippedKeys, []);
-
-    const importedBad = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { sidebarRunningGroupKeepUnread: 'yes', compact: false }
-    });
-    assert.deepEqual(importedBad.patch, { compact: false });
-    assert.deepEqual(importedBad.skippedKeys, ['sidebarRunningGroupKeepUnread']);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('betaSidebarTitleTranslate defaults off, validates booleans, and stays non-portable on export/import', () => {
   assert.equal(DEFAULT_SETTINGS.betaSidebarTitleTranslate, false);
   assert.equal(NON_PORTABLE_SETTING_KEYS.has('betaSidebarTitleTranslate'), true);
@@ -1063,96 +929,6 @@ test('betaSidebarTitleTranslate defaults off, validates booleans, and stays non-
   }
 });
 
-test('autoAllow settings validate cleanly and keep autoAllow strictly non-portable on export/import', () => {
-  assert.deepEqual([...AUTO_ALLOW_SCOPES], ['once', 'session']);
-  assert.equal(Object.isFrozen(AUTO_ALLOW_SCOPES), true);
-  assert.equal(DEFAULT_SETTINGS.autoAllow, false);
-  assert.equal(DEFAULT_SETTINGS.autoAllowScope, 'once');
-  assert.equal(DEFAULT_SETTINGS.autoAllowTurboOnly, true);
-  assert.equal(NON_PORTABLE_SETTING_KEYS.has('autoAllow'), true);
-  assert.equal(NON_PORTABLE_SETTING_KEYS.has('autoAllowScope'), false);
-  assert.equal(NON_PORTABLE_SETTING_KEYS.has('autoAllowTurboOnly'), false);
-
-  const dir = mkdtempSync(join(tmpdir(), 'agy-settings-autoallow-'));
-  try {
-    const store = createSettingsStore(dir);
-    assert.equal(store.get().autoAllow, false);
-    assert.equal(store.get().autoAllowScope, 'once');
-    assert.equal(store.get().autoAllowTurboOnly, true);
-
-    store.set({ autoAllow: true, autoAllowScope: 'session', autoAllowTurboOnly: false });
-    const saved = createSettingsStore(dir).get();
-    assert.equal(saved.autoAllow, true);
-    assert.equal(saved.autoAllowScope, 'session');
-    assert.equal(saved.autoAllowTurboOnly, false);
-
-    store.set({ autoAllowScope: 'once', autoAllowTurboOnly: true });
-    assert.equal(store.get().autoAllowScope, 'once');
-    assert.equal(store.get().autoAllowTurboOnly, true);
-    store.set({ autoAllowScope: 'session', autoAllowTurboOnly: false });
-
-    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
-    for (const bad of [
-      { autoAllow: 'yes' },
-      { autoAllow: 1 },
-      { autoAllowTurboOnly: 1 },
-      { autoAllowTurboOnly: 'false' },
-      { autoAllowScope: 'global' },
-      { autoAllowScope: 'always' },
-      { autoAllowScope: '' },
-      { autoAllowScope: 1 }
-    ]) {
-      assert.throws(() => store.set(bad), /设置/, `expected throw for ${JSON.stringify(bad)}`);
-    }
-    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
-
-    const exported = exportSettingsPayload({ ...saved, autoAllow: true }, { pluginVersion: '2.18.0' });
-    assert.equal(Object.hasOwn(exported.settings, 'autoAllow'), false);
-    assert.equal(exported.settings.autoAllowScope, 'session');
-    assert.equal(exported.settings.autoAllowTurboOnly, false);
-
-    const imported = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: {
-        autoAllow: true,
-        autoAllowScope: 'session',
-        autoAllowTurboOnly: false
-      }
-    });
-    assert.deepEqual(imported.patch, {
-      autoAllowScope: 'session',
-      autoAllowTurboOnly: false
-    });
-    assert.equal(Object.hasOwn(imported.patch, 'autoAllow'), false);
-    assert.deepEqual(imported.skippedKeys, ['autoAllow']);
-
-    const importedBad = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: {
-        autoAllow: true,
-        autoAllowScope: 'global',
-        autoAllowTurboOnly: 'no',
-        compact: false
-      }
-    });
-    assert.deepEqual(importedBad.patch, { compact: false });
-    assert.deepEqual(importedBad.skippedKeys.sort(), ['autoAllow', 'autoAllowScope', 'autoAllowTurboOnly']);
-
-    assert.throws(
-      () => sanitizeImportedSettings({
-        format: SETTINGS_EXPORT_FORMAT,
-        schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-        settings: { autoAllow: true }
-      }),
-      err => err instanceof Error && err.code === 'no-applicable-settings'
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('includeCliUsage defaults on, persists false, and round-trips through portable settings', () => {
   const directory = mkdtempSync(join(tmpdir(), 'agy-settings-cli-usage-'));
   try {
@@ -1175,137 +951,6 @@ test('includeCliUsage defaults on, persists false, and round-trips through porta
     assert.deepEqual(invalid.skippedKeys, ['includeCliUsage']);
   } finally {
     rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('Issue #205: progressOrb defaults to true, validates boolean, and round-trips through export/import', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-progress-orb-'));
-  try {
-    const store = createSettingsStore(dir);
-    assert.equal(DEFAULT_SETTINGS.progressOrb, true);
-    assert.equal(store.get().progressOrb, true);
-    assert.equal(NON_PORTABLE_SETTING_KEYS.has('progressOrb'), false);
-
-    store.set({ progressOrb: false });
-    assert.equal(createSettingsStore(dir).get().progressOrb, false);
-
-    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
-    for (const bad of [{ progressOrb: 'false' }, { progressOrb: 0 }, { progressOrb: null }]) {
-      assert.throws(() => store.set(bad), /设置/);
-    }
-    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
-
-    const exported = exportSettingsPayload({ ...store.get(), progressOrb: false }, { pluginVersion: '2.19.2' });
-    assert.equal(exported.settings.progressOrb, false);
-
-    const imported = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { progressOrb: false }
-    });
-    assert.deepEqual(imported.patch, { progressOrb: false });
-    assert.deepEqual(imported.skippedKeys, []);
-
-    store.set({ progressOrb: true });
-    assert.equal(store.get().progressOrb, true);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('customCssTheme defaults to default, validates safe theme IDs, migrates legacy customCssPreset, and round-trips as a portable setting', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-custom-css-theme-'));
-  try {
-    assert.equal(DEFAULT_SETTINGS.customCssTheme, 'default');
-    assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'customCssPreset'), false);
-    const store = createSettingsStore(dir);
-    assert.equal(store.get().customCssTheme, 'default');
-
-    for (const themeId of ['warm-paper', 'morandi', 'pixel-mascots', 'default', 'ocean-dark', 'theme_01', 'a'.repeat(48)]) {
-      assert.equal(store.set({ customCssTheme: themeId }).customCssTheme, themeId);
-      assert.equal(createSettingsStore(dir).get().customCssTheme, themeId);
-    }
-
-    store.set({ customCssTheme: 'warm-paper' });
-    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
-    for (const bad of [
-      { customCssTheme: '' },
-      { customCssTheme: '../evil' },
-      { customCssTheme: 'dir/theme' },
-      { customCssTheme: 'dir\\theme' },
-      { customCssTheme: 'MyTheme' },
-      { customCssTheme: '-leading-dash' },
-      { customCssTheme: '_leading-underscore' },
-      { customCssTheme: 'has.dot' },
-      { customCssTheme: 'has space' },
-      { customCssTheme: 'a'.repeat(49) },
-      { customCssTheme: 'con' },
-      { customCssTheme: 'prn' },
-      { customCssTheme: 'aux' },
-      { customCssTheme: 'nul' },
-      { customCssTheme: 'com1' },
-      { customCssTheme: 'lpt9' },
-      { customCssTheme: true },
-      { customCssTheme: null },
-      { customCssTheme: 1 },
-      { customCssPreset: 'warm-paper' }
-    ]) {
-      assert.throws(() => store.set(bad), /设置/);
-    }
-    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
-
-    // Gracefully migrate legacy customCssPreset in settings.json on load
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabled: true, customCssEnabled: true, customCssPreset: 'morandi' }), 'utf8');
-    assert.equal(store.get().customCssTheme, 'morandi');
-    // When both customCssTheme and legacy customCssPreset exist, customCssTheme wins
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabled: true, customCssTheme: 'ocean-dark', customCssPreset: 'morandi' }), 'utf8');
-    assert.equal(store.get().customCssTheme, 'ocean-dark');
-    // Invalid legacy customCssPreset falls back cleanly to default
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabled: true, customCssPreset: '../bad' }), 'utf8');
-    assert.equal(store.get().customCssTheme, 'default');
-
-    store.set({ customCssTheme: 'ocean-dark' });
-    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.19.1' });
-    assert.equal(exported.settings.customCssTheme, 'ocean-dark');
-    assert.equal(Object.hasOwn(exported.settings, 'customCssPreset'), false);
-
-    const imported = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { customCssTheme: 'morandi' }
-    });
-    assert.deepEqual(imported.patch, { customCssTheme: 'morandi' });
-    assert.deepEqual(imported.skippedKeys, []);
-
-    const importedCustom = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { customCssTheme: 'midnight_blue' }
-    });
-    assert.deepEqual(importedCustom.patch, { customCssTheme: 'midnight_blue' });
-    assert.deepEqual(importedCustom.skippedKeys, []);
-
-    // Legacy exported backup with customCssPreset migrates to customCssTheme cleanly
-    const importedLegacy = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { customCssPreset: 'warm-paper' }
-    });
-    assert.deepEqual(importedLegacy.patch, { customCssTheme: 'warm-paper' });
-    assert.deepEqual(importedLegacy.skippedKeys, []);
-
-    const importedBad = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { customCssTheme: '../bad', compact: false }
-    });
-    assert.deepEqual(importedBad.patch, { compact: false });
-    assert.deepEqual(importedBad.skippedKeys, ['customCssTheme']);
-
-    assert.equal(store.reset().customCssTheme, 'default');
-    assert.equal(store.get().customCssTheme, 'default');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -1439,8 +1084,8 @@ test('PR #164 Office Preview defaults to false, validates as a boolean, and stay
   }
 });
 
-test('PR #216 sidebarTitleContext and Issue #218 autoExpandThinking/autoCollapseMcpTools/autoCollapseMcpMode validate cleanly and are portable', () => {
-  const keys = ['sidebarTitleContext', 'autoExpandThinking', 'autoCollapseMcpTools'];
+test('Issue #218 autoExpandThinking/autoCollapseMcpTools/autoCollapseMcpMode validate cleanly and are portable', () => {
+  const keys = ['autoExpandThinking', 'autoCollapseMcpTools'];
   for (const key of keys) {
     assert.equal(DEFAULT_SETTINGS[key], false, `${key} should default to false`);
     assert.equal(NON_PORTABLE_SETTING_KEYS.has(key), false, `${key} should be portable`);
@@ -1455,7 +1100,7 @@ test('PR #216 sidebarTitleContext and Issue #218 autoExpandThinking/autoCollapse
     for (const key of keys) assert.equal(store.get()[key], false);
     assert.equal(store.get().autoCollapseMcpMode, 'done');
 
-    const updated = store.set({ sidebarTitleContext: true, autoExpandThinking: true, autoCollapseMcpTools: true, autoCollapseMcpMode: 'always' });
+    const updated = store.set({ autoExpandThinking: true, autoCollapseMcpTools: true, autoCollapseMcpMode: 'always' });
     for (const key of keys) {
       assert.equal(updated[key], true);
       assert.equal(createSettingsStore(dir).get()[key], true);
@@ -1484,14 +1129,12 @@ test('PR #216 sidebarTitleContext and Issue #218 autoExpandThinking/autoCollapse
       format: SETTINGS_EXPORT_FORMAT,
       schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
       settings: {
-        sidebarTitleContext: true,
         autoExpandThinking: true,
         autoCollapseMcpTools: false,
         autoCollapseMcpMode: 'done'
       }
     });
     assert.deepEqual(imported.patch, {
-      sidebarTitleContext: true,
       autoExpandThinking: true,
       autoCollapseMcpTools: false,
       autoCollapseMcpMode: 'done'
@@ -1508,35 +1151,6 @@ test('PR #216 sidebarTitleContext and Issue #218 autoExpandThinking/autoCollapse
     });
     assert.deepEqual(badModeImport.patch, { autoCollapseMcpTools: true });
     assert.deepEqual(badModeImport.skippedKeys, ['autoCollapseMcpMode']);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('Animation frame rate persists and rejects values outside the menu', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-ssh-motion-fps-'));
-  try {
-    const store = createSettingsStore(dir);
-    assert.equal(store.get().animationFps, 0);
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ sshMotionFps: 24 }));
-    assert.equal(store.get().animationFps, 24);
-    const legacyImport = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { sshMotionFps: 0 }
-    });
-    assert.deepEqual(legacyImport.patch, { animationFps: 0 });
-    assert.deepEqual(legacyImport.skippedKeys, []);
-    store.set({ animationFps: 45 });
-    assert.equal(Object.hasOwn(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')), 'sshMotionFps'), false);
-    assert.equal(createSettingsStore(dir).get().animationFps, 45);
-    for (const invalid of [-1, 100, '45', null]) {
-      assert.throws(() => store.set({ animationFps: invalid }), /设置/);
-    }
-    assert.equal(store.get().animationFps, 45);
-    store.set({ animationFps: 0 });
-    assert.equal(exportSettingsPayload(store.get()).settings.animationFps, 0);
-    assert.equal(store.reset().animationFps, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1665,29 +1279,6 @@ test('Issue #250: autoSwitchQuotaGroup defaults to any, validates any|active|gem
   }
 });
 
-
-test('sidebarRunningGroupKeepRead defaults off for existing settings and exports independently of keep unread', () => {
-  const key = 'sidebarRunningGroupKeepRead';
-  assert.equal(DEFAULT_SETTINGS[key], false);
-  assert.equal(NON_PORTABLE_SETTING_KEYS.has(key), false);
-  const dir = mkdtempSync(join(tmpdir(), 'agy-settings-keep-read-'));
-  try {
-    createSettingsStore(dir).set({ sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: false });
-    const store = createSettingsStore(dir);
-    assert.equal(store.get()[key], false);
-    for (const value of ['on', 1, null]) assert.throws(() => store.set({ [key]: value }), /设置/);
-    assert.equal(store.set({ [key]: true })[key], true);
-    assert.equal(createSettingsStore(dir).get()[key], true);
-    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.20.0-beta.14' });
-    assert.equal(exported.settings[key], true);
-    assert.equal(exported.settings.sidebarRunningGroupKeepUnread, false);
-    assert.equal(sanitizeImportedSettings(exported).patch[key], true);
-    exported.settings[key] = 'yes';
-    assert.ok(sanitizeImportedSettings(exported).skippedKeys.includes(key));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 
 test('sidebar title prompt is optional, bounded, trimmed, and non-portable', () => {

@@ -342,7 +342,7 @@ test('Traditional Chinese (zh-TW) uses Taiwan IT terminology, converts UI string
   assert.equal(toZhTw('已刷新至最新版本，请重新点击更新'), '已重新整理至最新版本，請重新點擊更新');
   assert.doesNotMatch(readFileSync('lib/zh-tw.mjs', 'utf8'), /'仍'\s*:\s*'仍'/);
   const simplifiedOnly=/[万亿币种国与个为义于产仅从仓们价优会传体余侧关内写准减凑凭击划则刚创删务动区协单占却历压参发变号后听启周响唤围图圆场声处备头夹实审对导将尝尽层带帮并广库应开异强归当录径忆态总战执扩扬抢护报担拦择挂换据数断无旧时昵显暂机权条来栏树样档检汇没洁浅测浏滚满点热状独环现电监盘码确碍离积称稳筛签简类紧级线组细织终结给络绝统继续缓编缩网联脑范营补装观规视览触计订认让议记许设访证识诊试话询该详语误说请读调败账费资转轮软载较辅辑输边过运这进远违连迟适选遥邮采钟钥钮链销错键钉长闭问闲间阅队阶际险随隐静页顶项顺顿预频题额风馈驻验骤麦标彻么释谈极扫经齐绪购买维铺迁滞册办学杠盖纯纲胶脚觉脉晕译双纳飞叠别轻]/;
-  for(const file of ['lib/native-i18n.js','lib/native-panels.js','lib/native-sidebar-monitor.js','lib/native-sidebar-drop.mjs','lib/native-ui.js','lib/native-beta-ai.js','lib/native-office-preview.js','lib/sidecar-ui.mjs','lib/sidecar-office-ui.mjs']){
+  for(const file of ['lib/native-i18n.js','lib/native-panels.js','lib/native-ui.js','lib/native-beta-ai.js','lib/native-office-preview.js','lib/sidecar-ui.mjs','lib/sidecar-office-ui.mjs']){
     const converted=toZhTw(readFileSync(file,'utf8')).replace(/简体中文|批准/g,'');
     const leftover=converted.match(simplifiedOnly);
     assert.equal(leftover,null,`Unexpected simplified glyph ${leftover?.[0]} in ${file}`);
@@ -696,25 +696,6 @@ test('Issue #405: current-account recovery copy and quarantine guidance render i
   }
 });
 
-test('Request Events safety model toggle and paused recovery label are localized', () => {
-  const label = 'Show safety-check model usage in Request Events (Beta)';
-  const panels = readFileSync('lib/native-panels.js', 'utf8');
-  assert.equal(panels.split(label).length - 1, 2);
-  assert.match(panels, /在请求事件中显示检查模型消耗 \(Beta\)/);
-  assert.equal(toZhTw('在请求事件中显示检查模型消耗 (Beta)'), '在請求事件中顯示檢查模型消耗 (Beta)');
-  for (const language of SUPPORTED_LANGUAGES) {
-    const pack = getLocalePack(language);
-    if (pack) {
-      const translated = pack.uiEntries[label];
-      assert.ok(translated && translated !== label, language);
-      assert.doesNotMatch(translated, /[\u00b7\u2022\u2027\u30fb]/u);
-    }
-    const html = renderAuxPaneHtml({ language });
-    const action = pack?.sidecar.reenable ?? { 'zh-CN': '重新启用 Powertools', 'zh-TW': '重新啟用 Powertools', en: 'Re-enable Powertools' }[language];
-    assert.ok(action && html.includes(action), language);
-    assert.doesNotMatch(action, /[\u00b7\u2022\u2027\u30fb]/u);
-  }
-});
 test('local HTML preview copy is available in all nine locale packs', () => {
   const keys = [
     "Local HTML preview in built-in browser",
@@ -742,7 +723,7 @@ test('every pack covers the native catalog, static UI calls, and sidebar menus',
   const source = readFileSync('lib/native-i18n.js','utf8');
   const native = vm.runInNewContext(source.slice(source.indexOf('const pairs'),source.indexOf('const zh=new Map'))+'pairs');
   const keys = new Set([...native.map(([key])=>key),...menuLabels]);
-  for (const file of ['native-panels.js','native-ui.js','native-beta-ai.js','native-office-preview.js','native-sidebar-monitor.js','native-sidebar-drop.mjs','launcher.mjs']) {
+  for (const file of ['native-panels.js','native-ui.js','native-beta-ai.js','native-office-preview.js','launcher.mjs']) {
     const script = readFileSync('lib/'+file,'utf8');
     for (const match of script.matchAll(/(?:uiText|text|tr)(?:\?\.)?\(\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")\s*,\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")\s*\)/g)) keys.add(vm.runInNewContext(match[1]));
   }
@@ -3451,24 +3432,6 @@ test('home copy is localized in all supported languages and preserves names, pro
   assert.deepEqual(nodes.map(node => node.nodeValue), originals);
   assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss suggestion');
   assert.equal(dismiss.hasAttribute('data-agy-original-aria-label'), false);
-});
-
-test('safety event strings are localized across the dashboard languages', () => {
-  const source = readFileSync('lib/native-panels.js', 'utf8');
-  const catalog = readFileSync('lib/locales/safety-monitor.mjs', 'utf8');
-  const keys = [...catalog.slice(0, catalog.indexOf('const translations')).matchAll(/'([^']+)'/g)].map(match => match[1]);
-  assert.equal(keys.length, 9);
-  assert.equal(toZhTw('权限审核'), '權限審核');
-  assert.equal(toZhTw('安全预检'), '安全預檢');
-  assert.equal(packLanguages.length, 10);
-  for (const en of keys) {
-    const pair = [...source.matchAll(/text\('([^']+)'\s*,\s*'([^']+)'\)/g)].find(match => match[2] === en);
-    assert.ok(pair, en);
-    for (const value of [pair[1], toZhTw(pair[1]), en, ...packLanguages.map(language => getLocalePack(language).uiEntries[en])]) {
-      assert.ok(value?.trim(), en);
-      assert.doesNotMatch(value, /[\u00b7\u2022\u2027\u30fb]/u, en);
-    }
-  }
 });
 
 

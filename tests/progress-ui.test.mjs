@@ -231,7 +231,7 @@ test('progress renders subagent and background phases in expanded and collapsed 
   assert.ok(singleEn.includes('Subagent running: UI Verification'));
 });
 
-test('ProgressOrb maps live phases cleanly without outer SVG ring, while dot-matrix pill bar, monochrome task icons, and footer trail toggle work together', () => {
+test('Progress renders dot-matrix pill bar, monochrome task icons, and footer trail toggle without a 3D orb', () => {
   const states = [];
   let idx = 0;
   const R = {
@@ -269,26 +269,6 @@ test('ProgressOrb maps live phases cleanly without outer SVG ring, while dot-mat
     subscribe: () => () => {},
     revision: () => 0
   });
-  const resolve = panels.resolveProgressOrbMode;
-  assert.equal(resolve({ status: 'running', phase: 'thinking', phaseDetail: 'thinking' }), 'solving');
-  assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'read_file' }), 'searching');
-  assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'run_command' }), 'working');
-  assert.equal(resolve({ status: 'running', phase: 'streaming' }), 'composing');
-  assert.equal(resolve({ status: 'running', phase: 'subagent', phaseDetail: 'Explorer' }), 'connecting');
-  assert.equal(resolve({ status: 'running', phase: 'waiting', phaseDetail: 'run_command' }), 'breathing');
-  assert.equal(resolve({ status: 'complete' }), 'complete');
-  assert.equal(resolve({ status: 'stopped' }), 'stopped');
-  assert.equal(resolve({ status: 'error' }), 'error');
-  assert.equal(resolve({ status: 'idle' }), 'idle');
-
-  const orbNode = panels.ProgressOrb({ percent: 50, status: 'running', phase: 'tool', phaseDetail: 'read_file' });
-  assert.equal(orbNode.props['data-testid'], 'agy-progress-orb');
-  assert.equal(orbNode.props['data-orb-mode'], 'searching');
-  assert.equal(orbNode.props.role, 'progressbar');
-  assert.equal(orbNode.props['aria-valuenow'], 50);
-  // Pure particle orb must NOT render the legacy outer SVG ring
-  assert.equal(orbNode.children.some(c => c && c.type === 'svg'), false);
-
   const expand = node => {
     if (!node || typeof node !== 'object') return node;
     if (Array.isArray(node)) return node.map(expand);
@@ -308,10 +288,7 @@ test('ProgressOrb maps live phases cleanly without outer SVG ring, while dot-mat
 
   idx = 0;
   const collapsedTree = expand(panels.Progress());
-  const orb = findByTestId(collapsedTree, 'agy-progress-orb');
-  assert.ok(orb);
-  assert.equal(orb.props.role, 'img');
-  assert.equal(orb.children.some(c => c && c.type === 'svg'), false);
+  assert.equal(findByTestId(collapsedTree, 'agy-progress-orb'), null);
 
   const bar = findByTestId(collapsedTree, 'agy-progress-bar');
   assert.ok(bar);
@@ -397,34 +374,9 @@ test('ProgressOrb maps live phases cleanly without outer SVG ring, while dot-mat
   assert.ok(collectText(trail).includes('Read config.json'));
   assert.ok(collectText(trail).includes('Run npm test'));
   assert.equal(collectText(expandedTree).includes('\u00b7'), false);
-
-  // Static terminal orb states must not schedule requestAnimationFrame
-  let rafCalls = 0;
-  let effectCleanup = null;
-  const canvasCtx = { clearRect() {}, save() {}, restore() {}, setTransform() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {}, roundRect() {}, createRadialGradient: () => ({ addColorStop() {} }) };
-  const R2 = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    useSyncExternalStore: (_, snapshot) => snapshot(),
-    useRef: v => ({ current: v }),
-    useEffect: fn => { effectCleanup = fn(); }
-  };
-  const ctx2 = vm.createContext({
-    React: R2,
-    dq: 'icon',
-    devicePixelRatio: 2,
-    requestAnimationFrame: () => { rafCalls++; return 1; },
-    cancelAnimationFrame: () => {},
-    document: { documentElement: { classList: { contains: () => false } }, createElement: () => ({ dataset: {}, remove() {}, getContext: () => canvasCtx }), head: { append() {} } }
-  });
-  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx2);
-  const p2 = ctx2.__agyPanels({ t: v => v, options: () => ({ progress: true, language: 'zh-CN' }), state: () => null, subscribe: () => () => {}, revision: () => 0 });
-  const doneEl = p2.ProgressOrb({ status: 'complete' });
-  assert.equal(doneEl.props['data-orb-mode'], 'complete');
-  assert.equal(rafCalls, 0);
-  effectCleanup?.();
 });
 
-test('Overview Progress omits redundant tooltips on progress orb and headline unless retryError adds distinct detail', () => {
+test('Overview Progress omits redundant headline tooltip unless retryError adds distinct detail', () => {
   const expand = node => {
     if (!node || typeof node !== 'object') return node;
     if (Array.isArray(node)) return node.map(expand);
@@ -461,13 +413,8 @@ test('Overview Progress omits redundant tooltips on progress orb and headline un
     { status: 'running', phase: 'retrying', retryCount: 1, retryError: '正在重试（第 1 次）' }
   ]) {
     const tree = renderTree(progress);
-    const orb = findNode(tree, n => n.props?.['data-testid'] === 'agy-progress-orb');
     const title = findNode(tree, n => n.props?.className === 'pt-progress-title');
-    assert.ok(orb);
     assert.ok(title);
-    assert.equal(orb.props['data-pt-tip'], undefined);
-    assert.equal(orb.props['data-pt-tip-place'], undefined);
-    assert.ok(orb.props['aria-label']);
     assert.equal(title.props['data-pt-tip'], undefined);
     assert.equal(title.props['data-pt-tip-place'], undefined);
   }
@@ -482,98 +429,6 @@ test('Overview Progress omits redundant tooltips on progress orb and headline un
   assert.ok(retryTitle);
   assert.equal(retryTitle.props['data-pt-tip'], 'HTTP 429 Too Many Requests');
   assert.equal(retryTitle.props['data-pt-tip-place'], 'left');
-});
-
-test('ProgressOrb resets hover tilt targets when transitioning to complete so RAF settles and stops', () => {
-  const rafQueue = new Map();
-  let nextRaf = 1;
-  const refs = [];
-  let refIdx = 0;
-  const effects = [];
-  let effectIdx = 0;
-  const canvasCtx = {
-    clearRect() {}, save() {}, restore() {}, setTransform() {}, beginPath() {}, arc() {},
-    fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {}, roundRect() {},
-    createRadialGradient: () => ({ addColorStop() {} })
-  };
-  const mockWrap = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 40 }) };
-  const mockCanvas = { width: 0, height: 0, style: {}, getContext: () => canvasCtx };
-  const R = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    useSyncExternalStore: (_, snapshot) => snapshot(),
-    useRef: v => {
-      if (refIdx >= refs.length) refs.push({ current: v });
-      return refs[refIdx++];
-    },
-    useEffect: (fn, deps) => {
-      const slot = effectIdx++;
-      const prev = effects[slot];
-      const changed = !prev || !deps || !prev.deps || deps.some((d, i) => d !== prev.deps[i]);
-      if (changed) effects[slot] = { fn, deps, pending: true, cleanup: prev?.cleanup };
-    }
-  };
-  const flushEffects = () => {
-    for (const e of effects) {
-      if (e?.pending) {
-        e.pending = false;
-        e.cleanup?.();
-        e.cleanup = e.fn() || null;
-      }
-    }
-  };
-  const ctx = vm.createContext({
-    React: R,
-    dq: 'icon',
-    devicePixelRatio: 1,
-    requestAnimationFrame: cb => { const id = nextRaf++; rafQueue.set(id, cb); return id; },
-    cancelAnimationFrame: id => { rafQueue.delete(id); },
-    document: {
-      hidden: false,
-      hasFocus: () => true,
-      documentElement: { classList: { contains: () => false } },
-      createElement: () => ({ dataset: {}, remove() {}, getContext: () => canvasCtx }),
-      head: { append() {} },
-      addEventListener() {},
-      removeEventListener() {}
-    },
-    window: { addEventListener() {}, removeEventListener() {} }
-  });
-  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx);
-  const panels = ctx.__agyPanels({
-    t: v => v,
-    options: () => ({ progress: true, language: 'zh-CN' }),
-    state: () => null,
-    subscribe: () => () => {},
-    revision: () => 0
-  });
-
-  // 1. Mount orb in running state, bind canvas/wrap refs, and simulate pointer hover tilt
-  refIdx = 0; effectIdx = 0;
-  const runNode = panels.ProgressOrb({ status: 'running', phase: 'thinking', size: 40 });
-  runNode.props.ref.current = mockWrap;
-  runNode.children[0].props.ref.current = mockCanvas;
-  flushEffects();
-  runNode.props.onPointerMove({ clientX: 38, clientY: 2 });
-  assert.equal(rafQueue.size, 1);
-
-  // 2. Complete while pointer is still hovering (no pointerleave fired): tilt targets must reset
-  refIdx = 0; effectIdx = 0;
-  const doneNode = panels.ProgressOrb({ status: 'complete', size: 40 });
-  assert.equal(typeof doneNode.props.onPointerLeave, 'function', 'onPointerLeave stays attached');
-  flushEffects();
-
-  // 3. Step frames forward; RAF must converge and terminate cleanly instead of spinning forever
-  let ts = 1000;
-  let steps = 0;
-  while (rafQueue.size > 0 && steps < 240) {
-    const [id, cb] = rafQueue.entries().next().value;
-    rafQueue.delete(id);
-    ts += 32;
-    cb(ts);
-    steps++;
-  }
-  assert.equal(rafQueue.size, 0, `ProgressOrb RAF must stop after completing while hovered (ran ${steps} frames)`);
-  for (const e of effects) e?.cleanup?.();
 });
 
 test('Overview Progress collapses recent tool trail by default even when no checklist tasks exist', () => {
@@ -598,7 +453,7 @@ test('Overview Progress collapses recent tool trail by default even when no chec
   vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx);
   const panels = ctx.__agyPanels({
     t: v => v,
-    options: () => ({ progress: true, progressOrb: true, language: 'zh-CN' }),
+    options: () => ({ progress: true, language: 'zh-CN' }),
     state: () => ({
       conversationId: 'conv-no-tasks',
       progress: {
@@ -608,7 +463,7 @@ test('Overview Progress collapses recent tool trail by default even when no chec
         elapsedMs: 485000,
         recentActivity: [
           { id: 't1', label: 'update_focus', status: 'complete', durationMs: 100 },
-          { id: 't2', label: 'native-sidebar-monitor.js', status: 'complete', durationMs: 100 }
+          { id: 't2', label: 'native-example.js', status: 'complete', durationMs: 100 }
         ]
       }
     }),
@@ -635,7 +490,7 @@ test('Overview Progress collapses recent tool trail by default even when no chec
 
   idx = 0;
   const collapsedTree = expand(panels.Progress());
-  assert.ok(findByTestId(collapsedTree, 'agy-progress-orb'));
+  assert.equal(findByTestId(collapsedTree, 'agy-progress-orb'), null);
   assert.equal(findByTestId(collapsedTree, 'agy-progress-activity'), null);
   const toggle = findByTestId(collapsedTree, 'agy-progress-tools-toggle');
   assert.ok(toggle);
@@ -650,5 +505,5 @@ test('Overview Progress collapses recent tool trail by default even when no chec
   const trail = findByTestId(expandedTree, 'agy-progress-activity');
   assert.ok(trail);
   assert.ok(collectText(trail).includes('update_focus'));
-  assert.ok(collectText(trail).includes('native-sidebar-monitor.js'));
+  assert.ok(collectText(trail).includes('native-example.js'));
 });
