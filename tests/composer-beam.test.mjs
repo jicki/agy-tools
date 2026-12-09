@@ -183,17 +183,21 @@ test('无运行中会话不启动 RAF，运行后启动一次，空闲后停止'
   const fixture = setup({ withGl: true, running: [] });
   assert.equal(fixture.raf.calls.length, 0);
   assert.ok(fixture.card.querySelector('.agy-composer-beam'));
+  // 空闲时必须不可见：只停 RAF 会把最后一帧定格在输入框上
+  assert.equal(fixture.card.querySelector('.agy-composer-beam').style.display, 'none');
 
   fixture.setRunning([{ id: 'c1', status: 'running' }]);
   fixture.beam.sync();
   assert.equal(fixture.raf.calls.length, 1);
   assert.equal(fixture.raf.pending.size, 1);
+  assert.notEqual(fixture.card.querySelector('.agy-composer-beam').style.display, 'none');
 
   fixture.setRunning([]);
   fixture.beam.sync();
   assert.equal(fixture.raf.canceled.length, 1);
   assert.equal(fixture.raf.pending.size, 0);
   assert.equal(fixture.raf.calls.length, 1);
+  assert.equal(fixture.card.querySelector('.agy-composer-beam').style.display, 'none');
   fixture.beam.dispose();
 });
 
