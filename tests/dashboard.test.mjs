@@ -761,3 +761,13 @@ test('resolveRequestSpeed returns null tps for zero-output timed requests instea
   assert.equal(positive.wholeTps, 40);
   assert.equal(positive.tpsMode, 'stream');
 });
+
+test('resolveRequestSpeed attributes a buffered tail flush to the whole request, not the stream', () => {
+  // 865ms 内产出 1707 token：尾部落盘被一次性刷出，按流式计算会虚高，必须回落到整请求口径
+  const buffered = resolveRequestSpeed({ outputTokens: 1707, ttftMs: 17627, streamingMs: 865 });
+  assert.equal(buffered.isStreamed, false);
+  assert.equal(buffered.tpsMode, 'whole');
+  assert.equal(buffered.tpsDurationMs, 18492);
+  assert.equal(buffered.tps, 92.3);
+  assert.equal(buffered.wholeTps, 92.3);
+});

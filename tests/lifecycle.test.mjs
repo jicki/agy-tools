@@ -137,18 +137,16 @@ test('Windows occupied working directories use verified file replacement and ret
 
 
 
-test('packaged README files strip remote badge images for Antigravity plugin overview',()=>{
+test('packaged README ships verbatim and carries no remote images',()=>{
   for(const name of ['README.md']){
     const entry=original.files.find(file=>file.path===name);
     assert.ok(entry);
     const text=Buffer.from(entry.data,'base64').toString('utf8');
+    assert.equal(text,readFileSync(resolve('README.md'),'utf8'));
+    assert.equal(/!\[[^\]]*\]\(https?:/i.test(text),false);
+    assert.equal(/<img[^>]+src=["']https?:/i.test(text),false);
     assert.equal(text.includes('img.shields.io'),false);
-    assert.equal(text.includes('/badge.svg'),false);
-    assert.equal(text.includes('plugin-badges:start'),false);
-    assert.equal(text.includes('\u00b7'),false);
-    assert.ok(text.includes(`v${original.version} | MIT License`));
   }
-  assert.ok(readFileSync(resolve('README.md'),'utf8').includes('img.shields.io'));
 });
 
 test('package excludes docs/images screenshots and waitForRuntime accepts booted sidecar without compat error', async () => {

@@ -80,8 +80,6 @@ test('lib 与 scripts 不含出站端点', () => {
     for (const match of text.matchAll(/https?:\/\/([^\s'"`)]{1,80})/g)) {
       const hostPart = match[1];
       if (/^(127\.0\.0\.1|localhost)(:|\/|$)/.test(hostPart)) continue;
-      // plist DOCTYPE 是静态标识符，系统不会发起请求
-      if (hostPart.startsWith('www.apple.com/DTDs/')) continue;
       offenders.push(`${file}: ${hostPart}`);
     }
   }
