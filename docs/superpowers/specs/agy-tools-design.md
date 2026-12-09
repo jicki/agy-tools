@@ -16,6 +16,10 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 3. 输入框内联指标（对应截图 #3）
 4. 字号可自定义（默认 15px）
 
+后续追加：
+
+5. 侧栏运行态监控与两种流光（侧栏运行中扫光、工作时输入框流光），固定 sweep 样式与 gemini 三色，见 4.5。
+
 ## 2. 范围
 
 ### 2.1 必须保留
@@ -44,7 +48,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 | 账号与网络 | `lib/accounts.mjs`、`lib/account-helpers.mjs`、`lib/credential-vault.mjs`、`lib/mac-switch-worker.mjs`、`lib/proxy.mjs`、`lib/proxy-detect.mjs`、`lib/ssh-*.mjs`、`lib/wsl.mjs`、`lib/native-ssh-paste.mjs` |
 | 同步与更新 | `lib/usage-sync.mjs`、`lib/webdav-*.mjs`、`lib/updates.mjs`、`lib/update-manager.mjs`、`scripts/update-worker.mjs`、`scripts/sync.mjs`、`scripts/build-release.mjs`、`scripts/run-update-worker.cmd`、`scripts/relaunch-antigravity.cmd`、`scripts/launch-windows.mjs` |
 | 预览与厂商包 | `lib/office-preview.mjs`、`lib/office-preview-vendor.js`、`lib/native-office-preview.js`、`lib/sidecar-office-ui.mjs`、`lib/calendar-vendor.js`、`lib/vendor/`、`ui/`、`scripts/build-office-vendor.mjs`、`scripts/build-calendar.mjs` |
-| 视觉特效 | `lib/native-sidebar-monitor.js`、`lib/native-sidebar-drop.mjs`、`lib/native-composer-drop.mjs`、`lib/git-context.mjs`、`lib/custom-css-themes.mjs`、`lib/companion-mods.mjs`、`lib/companion-adapter-bridge.mjs`、`lib/safety-monitor.mjs`、`lib/sensitive-text.mjs`、`plugins/` |
+| 视觉特效 | `lib/native-sidebar-monitor.js`（后续以精简重写版回归，见 4.5）、`lib/native-sidebar-drop.mjs`、`lib/native-composer-drop.mjs`、`lib/git-context.mjs`、`lib/custom-css-themes.mjs`、`lib/companion-mods.mjs`、`lib/companion-adapter-bridge.mjs`、`lib/safety-monitor.mjs`、`lib/sensitive-text.mjs`、`plugins/` |
 | 计费 | `lib/pricing.mjs` |
 | 多语言 | `lib/locales/*`（全部 16 个文件，41,481 行）、`lib/zh-tw.mjs`、`docs/README_*.md` 中除中文外的 11 份 |
 | 遥测 | `hooks.json`（两个钩子分别属遥测与外部子代理，整份删除）、`scripts/telemetry-hook.mjs`、所有 jsonl 遥测写入路径 |
@@ -107,7 +111,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 1. **输入框内联指标**：在 `[data-testid="model-selector-trigger"]` 同级后端插入两个 chip —— 上下文占用百分比（形如 `51.9%`）与实时速度（形如 `28.7 tok/s`）。默认开启，可单独关闭。
 2. **快捷概览卡片**（截图 #1）：模型名 + tok/s + 子智能体计数 + 三条进度条（上下文 / 5 小时 / 周额度），每条含百分比、绝对量与重置倒计时；上下文条按占用比例着色，5 小时与周额度超过阈值转为琥珀色。默认开启。
 3. **右侧概览「当前额度」行**：沿用上游 `OverviewQuota`，显示 5 小时与周额度百分比与重置时间。
-4. **本地用量页**：保留 `panels.Page` 的精简版，路由由 `/powertools` 改为 `/agy-tools`，左栏入口改名。页面只含两块——「用量」与「设置」。用量区展示今日 / 本周的请求数、输入与输出 token、缓存命中率、5 小时与周额度；**不含费用、单价、事件表与模型健康度**。设置区即第 5 节的 12 个键，分「外观」与「统计」两组。
+4. **本地用量页**：保留 `panels.Page` 的精简版，路由由 `/powertools` 改为 `/agy-tools`，左栏入口改名。页面只含两块——「用量」与「设置」。用量区展示今日 / 本周的请求数、输入与输出 token、缓存命中率、5 小时与周额度；**不含费用、单价、事件表与模型健康度**。设置区即第 5 节的 14 个键，分「外观」与「统计」两组。
 
 计算口径（不得改动）：
 
@@ -129,6 +133,15 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 - 设置变更即时生效，不需要重启或刷新。
 - 上游的 `customFont` / `customFontWeight`（字体家族与字重选择器）删除，`--agy-font-size` 留在 `native-fonts.js` 的样式基底里。
 
+### 4.5 运行态监控与动效
+
+- `lib/native-sidebar-monitor.js`（精简重写）每 1000ms 读一次 `adapter.runningConversations()`，按 `data-cascade-id` 给侧栏行加 `data-agy-sb-running`；`status` 为 `waiting` 或 `waitingSteps` 非空时加 `data-agy-sb-tone="waiting"`。未读态来自 `adapter.unreadConversations(activeId, focused)`，只显示 6px 圆点，不显示数字。
+- 侧栏流光固定为上游的 `sweep` 样式与 gemini 三色（`#4285F4 → #9B72CB → #D96570`），运行行内插入 `.agy-sb-beam`，CSS `::before` + `linear-gradient` + `@keyframes` 做底部扫光。`prefers-reduced-motion: reduce` 下不创建动画节点，只保留静态边框。
+- 宿主自带 spinner 由 `html[data-agy-sb-hide-spinner]` 下的 `.animate-spin` 规则隐藏；该属性随控制器创建而常开，`dispose()` 时移除。
+- `lib/native-composer-beam.js` 在 `.surface-composer-card` 内插入 WebGL 画布，沿卡片 `border-radius` 画一条旋转光带；仅当当前会话在运行时启动 RAF，`document.hidden` 或窗口失焦时暂停。WebGL 不可用、着色器失败或上下文丢失时退化为 CSS 渐变边框动画。
+- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启），位于「外观」组。
+- **不做**：3D 任务进度粒子球、流光配色/速度/粗细调节面板、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数。
+
 ## 5. 配置
 
 `plugin_data/agy-tools/settings.json`，扁平 JSON，白名单校验，未知键拒绝。
@@ -147,6 +160,8 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 | `keepOverviewOpen` | `true` | 切会话保留概览展开 |
 | `responseBranch` | `true` | 会话分支入口 |
 | `localizeHostUi` | `true` | 只读，不在设置页暴露 |
+| `sidebarBeam` | `true` | 侧栏运行中流光与未读圆点 |
+| `composerBeam` | `true` | 工作时输入框流光 |
 
 设置页只保留上述可编辑项，分为「外观」与「统计」两组；删除其余五组与跨组搜索、导入导出、恢复默认分组等外围。
 
@@ -183,7 +198,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 ## 9. 不做
 
-多账号切换、免 TUN 代理、SSH 远端、WSL2、外部子智能体、AI 翻译与提示词增强、意图预测、Office/HTML 预览、日历、多设备与 WebDAV 同步、更新渠道、自定义 CSS 主题、流光与 3D 粒子球、侧栏运行态监控、拖拽建项目、长文本转附件、搜索增强、费用与汇率、繁简转换、除简体中文外的界面语言。
+多账号切换、免 TUN 代理、SSH 远端、WSL2、外部子智能体、AI 翻译与提示词增强、意图预测、Office/HTML 预览、日历、多设备与 WebDAV 同步、更新渠道、自定义 CSS 主题、3D 任务进度粒子球、流光配色/速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、拖拽建项目、长文本转附件、搜索增强、费用与汇率、繁简转换、除简体中文外的界面语言。
 
 ## 10. 许可与归属
 

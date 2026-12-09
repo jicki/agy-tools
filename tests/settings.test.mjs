@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { createSettingsStore, DEFAULT_SETTINGS, normalizeSettings, resolveHostUiLanguage } from '../lib/settings.mjs';
 import * as settingsModule from '../lib/settings.mjs';
 
-const TWELVE_KEYS = ['enabled', 'fontSize', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi'];
+const RETAINED_KEYS = ['enabled', 'fontSize', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'composerBeam'];
 
 function withStore(t, prefix = 'agy-settings-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -14,8 +14,8 @@ function withStore(t, prefix = 'agy-settings-') {
   return { directory, file: join(directory, 'settings.json'), store: createSettingsStore(directory) };
 }
 
-test('DEFAULT_SETTINGS has exactly the twelve retained keys with their defaults', () => {
-  assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...TWELVE_KEYS].sort());
+test('DEFAULT_SETTINGS has exactly the fourteen retained keys with their defaults', () => {
+  assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...RETAINED_KEYS].sort());
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     enabled: true,
     fontSize: 15,
@@ -28,7 +28,9 @@ test('DEFAULT_SETTINGS has exactly the twelve retained keys with their defaults'
     pinOverview: false,
     keepOverviewOpen: true,
     responseBranch: true,
-    localizeHostUi: true
+    localizeHostUi: true,
+    sidebarBeam: true,
+    composerBeam: true
   });
   assert.equal(Object.isFrozen(DEFAULT_SETTINGS), true);
 });
@@ -64,7 +66,7 @@ test('settings persist, merge safely, and reject unknown options without changin
 
 test('every boolean key validates strictly and persists', t => {
   const { directory, store } = withStore(t);
-  for (const key of TWELVE_KEYS.filter(k => k !== 'fontSize')) {
+  for (const key of RETAINED_KEYS.filter(k => k !== 'fontSize')) {
     for (const bad of ['true', 'false', 1, 0, null, {}]) assert.throws(() => store.set({ [key]: bad }), /设置选项无效/, `${key}=${String(bad)}`);
     const flipped = !DEFAULT_SETTINGS[key];
     assert.equal(store.set({ [key]: flipped })[key], flipped);
@@ -100,12 +102,12 @@ test('legacy settings.json keys are dropped on load and never written back', t =
     includeExternalAcp: true, betaPromptEnhance: true, externalSubagents: true, cnyRate: 7.2, currency: 'CNY'
   }));
   const loaded = store.get();
-  assert.deepEqual(Object.keys(loaded).sort(), [...TWELVE_KEYS].sort());
+  assert.deepEqual(Object.keys(loaded).sort(), [...RETAINED_KEYS].sort());
   assert.equal(loaded.compact, false);
   assert.equal(loaded.quickOverview, true, 'renamed key falls back to its default, not the legacy value');
   store.set({ pinOverview: true });
   const written = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(Object.keys(written).sort(), [...TWELVE_KEYS].sort());
+  assert.deepEqual(Object.keys(written).sort(), [...RETAINED_KEYS].sort());
 
   for (const raw of [null, [], 'x', 3, undefined]) assert.deepEqual(normalizeSettings(raw), DEFAULT_SETTINGS);
   writeFileSync(file, '{not json');

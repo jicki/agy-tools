@@ -1,0 +1,221 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const code = readFileSync(new URL('../lib/native-composer-beam.js', import.meta.url), 'utf8')
+  .replaceAll('export const', 'const')
+  .replaceAll('export function', 'function');
+
+function element(tag = 'div') {
+  const attrs = new Map();
+  const listeners = new Map();
+  const el = {
+    tagName: tag,
+    className: '',
+    textContent: '',
+    isConnected: false,
+    children: [],
+    parent: null,
+    dataset: {},
+    style: {},
+    width: 0,
+    height: 0,
+    setAttribute(name, value) { attrs.set(name, String(value)); },
+    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    removeAttribute(name) { attrs.delete(name); },
+    append(child) { child.parent = el; child.isConnected = true; el.children.push(child); },
+    appendChild(child) { el.append(child); },
+    remove() {
+      if (el.parent) {
+        const index = el.parent.children.indexOf(el);
+        if (index >= 0) el.parent.children.splice(index, 1);
+        el.parent = null;
+      }
+      el.isConnected = false;
+    },
+    addEventListener(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
+    removeEventListener(name, fn) {
+      const list = listeners.get(name) || [];
+      const index = list.indexOf(fn);
+      if (index >= 0) list.splice(index, 1);
+    },
+    listenerCount(name) { return (listeners.get(name) || []).length; },
+    querySelector(selector) {
+      const name = selector.startsWith('.') ? selector.slice(1) : '';
+      return el.children.find(child => child.className === name) || null;
+    },
+    querySelectorAll() { return []; },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+  };
+  return el;
+}
+
+function fakeGl() {
+  const calls = { draw: 0, cancel: 0 };
+  const gl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, TRIANGLE_STRIP: 8, COLOR_BUFFER_BIT: 9,
+    createShader: () => ({}),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    deleteShader() {},
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    deleteProgram() {},
+    createBuffer: () => ({}),
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation: () => 0,
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    useProgram() {},
+    getUniformLocation: () => ({}),
+    uniform2f() {},
+    uniform1f() {},
+    uniform1i() {},
+    uniform4fv() {},
+    clearColor() {},
+    clear() {},
+    viewport() {},
+    drawArrays() { calls.draw += 1; },
+    isContextLost: () => false,
+  };
+  return { gl, calls };
+}
+
+function makeRaf() {
+  let id = 0;
+  const pending = new Map();
+  const calls = [];
+  const canceled = [];
+  return {
+    calls,
+    pending,
+    canceled,
+    request(cb) {
+      id += 1;
+      pending.set(id, cb);
+      calls.push(id);
+      return id;
+    },
+    cancel(handle) {
+      canceled.push(handle);
+      pending.delete(handle);
+    },
+    run(handle, ts = 16) {
+      const cb = pending.get(handle);
+      if (!cb) return;
+      pending.delete(handle);
+      cb(ts);
+    },
+  };
+}
+
+function setup({ withGl, running = [], hidden = false } = {}) {
+  const card = element('div');
+  card.style = {};
+  card.getBoundingClientRect = () => ({ width: 320, height: 96 });
+  card.clientWidth = 320;
+  card.clientHeight = 96;
+  const documentElement = element('html');
+  documentElement.classList = { contains: () => false };
+  const head = element('head');
+  const created = [];
+  const doc = {
+    documentElement,
+    head,
+    hidden,
+    createElement(tag) {
+      const el = tag === 'canvas' ? element('canvas') : element(tag);
+      if (tag === 'canvas') {
+        el.getContext = type => (withGl && (type === 'webgl' || type === 'experimental-webgl') ? gl : null);
+      }
+      created.push(el);
+      return el;
+    },
+    querySelector: selector => (selector === '.surface-composer-card' ? card : null),
+    addEventListener(name, fn) { doc.__listeners[name] = (doc.__listeners[name] || 0) + 1; },
+    removeEventListener(name) { doc.__listeners[name] = Math.max(0, (doc.__listeners[name] || 0) - 1); },
+    __listeners: {},
+  };
+  const win = {
+    __listeners: {},
+    addEventListener(name) { win.__listeners[name] = (win.__listeners[name] || 0) + 1; },
+    removeEventListener(name) { win.__listeners[name] = Math.max(0, (win.__listeners[name] || 0) - 1); },
+  };
+  const gl = fakeGl().gl;
+  const raf = makeRaf();
+  let items = running;
+  const adapter = { runningConversations: () => items };
+  const context = vm.createContext({ console });
+  vm.runInContext(`${code}\nglobalThis.createComposerBeam = createComposerBeam;`, context);
+  const beam = context.createComposerBeam({
+    document: doc,
+    window: win,
+    adapter,
+    options: () => ({ enabled: true, composerBeam: true }),
+    activeId: () => '',
+    getComputedStyle: () => ({ position: 'relative', borderTopLeftRadius: '16px', borderRadius: '16px' }),
+    requestAnimationFrame: raf.request,
+    cancelAnimationFrame: raf.cancel,
+  });
+  return {
+    beam, card, doc, win, raf, head, created,
+    setRunning(next) { items = next; },
+  };
+}
+
+test('无 WebGL 时不抛错并退化为 CSS 渐变边框', () => {
+  const fixture = setup({ withGl: false, running: [{ id: 'c1', status: 'running' }] });
+  const fallback = fixture.card.querySelector('.agy-composer-beam-fallback');
+  assert.ok(fallback, '缺少 CSS 回退节点');
+  assert.equal(fallback.style.cssText, '');
+  assert.equal(fixture.card.querySelector('.agy-composer-beam'), null);
+  assert.equal(fixture.raf.calls.length, 0);
+  fixture.beam.dispose();
+});
+
+test('无运行中会话不启动 RAF，运行后启动一次，空闲后停止', () => {
+  const fixture = setup({ withGl: true, running: [] });
+  assert.equal(fixture.raf.calls.length, 0);
+  assert.ok(fixture.card.querySelector('.agy-composer-beam'));
+
+  fixture.setRunning([{ id: 'c1', status: 'running' }]);
+  fixture.beam.sync();
+  assert.equal(fixture.raf.calls.length, 1);
+  assert.equal(fixture.raf.pending.size, 1);
+
+  fixture.setRunning([]);
+  fixture.beam.sync();
+  assert.equal(fixture.raf.canceled.length, 1);
+  assert.equal(fixture.raf.pending.size, 0);
+  assert.equal(fixture.raf.calls.length, 1);
+  fixture.beam.dispose();
+});
+
+test('文档隐藏时暂停，恢复可见后继续', () => {
+  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], hidden: true });
+  assert.equal(fixture.raf.calls.length, 0);
+  fixture.doc.hidden = false;
+  fixture.beam.sync();
+  assert.equal(fixture.raf.calls.length, 1);
+  fixture.beam.dispose();
+});
+
+test('dispose 取消 RAF、移除画布与样式表并解绑事件', () => {
+  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }] });
+  assert.equal(fixture.raf.pending.size, 1);
+  assert.equal(fixture.head.children.length, 1);
+  assert.ok(fixture.card.querySelector('.agy-composer-beam'));
+  fixture.beam.dispose();
+  assert.equal(fixture.raf.pending.size, 0);
+  assert.equal(fixture.card.querySelector('.agy-composer-beam'), null);
+  assert.equal(fixture.head.children.length, 0);
+  assert.equal(fixture.doc.__listeners.visibilitychange, 0);
+  assert.equal(fixture.win.__listeners.blur, 0);
+  assert.equal(fixture.win.__listeners.focus, 0);
+});

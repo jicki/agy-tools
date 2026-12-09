@@ -29,12 +29,12 @@ test('sidecar 版本环境变量改名为 AGY_TOOLS_VERSION', () => {
   assert.ok(read('sidecars/inspector/sidecar.json').includes('AGY_TOOLS_VERSION'));
 });
 
-test('设置项收敛为 12 个键', async () => {
+test('设置项收敛为 14 个键', async () => {
   const { DEFAULT_SETTINGS } = await import('../lib/settings.mjs');
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
-    'compact', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
+    'compact', 'composerBeam', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
     'localizeHostUi', 'overviewQuota', 'pinOverview', 'progress',
-    'quickOverview', 'responseBranch', 'speedStats',
+    'quickOverview', 'responseBranch', 'sidebarBeam', 'speedStats',
   ]);
 });
 
