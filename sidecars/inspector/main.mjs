@@ -92,7 +92,6 @@ if (isDirectRun) {
     },
     getAllowedWorkspaceRoots: () => stop.getAllowedWorkspaceRoots()
   }).catch(() => async () => {});
-  sidecarOrigin = closeWebUi.origin || '';
   const stopWithFlush = async opts => {
     try {
       await stop(opts);
