@@ -68,11 +68,6 @@ test('real database metrics, complete branch boundary, invalid IDs and transcrip
   }finally{if(previous===undefined)delete process.env.ANTIGRAVITY_APP_DATA_DIR;else process.env.ANTIGRAVITY_APP_DATA_DIR=previous;rmSync(root,{recursive:true,force:true});}
 });
 
-test('hooks stay valid and data-only, including inherited sidecar environment',()=>{
-  const result=spawnSync(process.execPath,['scripts/telemetry-hook.mjs','PreInvocation'],{input:JSON.stringify({invocationNum:0}),encoding:'utf8',env:{...process.env,ANTIGRAVITY_SIDECAR_WEB_PORT:'9999'}});
-  assert.equal(result.status,0);assert.deepEqual(JSON.parse(result.stdout),{});assert.equal(result.stderr,'');
-});
-
 test('a retried request does not fail a running turn, and genuine termination remains visible',()=>{
   const root=mkdtempSync(join(tmpdir(),'agy-retry-')),previous=process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR=root;

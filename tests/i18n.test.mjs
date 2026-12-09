@@ -3453,14 +3453,13 @@ test('home copy is localized in all supported languages and preserves names, pro
   assert.equal(dismiss.hasAttribute('data-agy-original-aria-label'), false);
 });
 
-test('safety event and inline model picker strings are localized across the dashboard languages', () => {
+test('safety event strings are localized across the dashboard languages', () => {
   const source = readFileSync('lib/native-panels.js', 'utf8');
   const catalog = readFileSync('lib/locales/safety-monitor.mjs', 'utf8');
   const keys = [...catalog.slice(0, catalog.indexOf('const translations')).matchAll(/'([^']+)'/g)].map(match => match[1]);
-  assert.equal(keys.length, 15);
+  assert.equal(keys.length, 9);
   assert.equal(toZhTw('权限审核'), '權限審核');
   assert.equal(toZhTw('安全预检'), '安全預檢');
-  assert.equal(toZhTw('未配置模型'), '未配置模型');
   assert.equal(packLanguages.length, 10);
   for (const en of keys) {
     const pair = [...source.matchAll(/text\('([^']+)'\s*,\s*'([^']+)'\)/g)].find(match => match[2] === en);

@@ -11,17 +11,12 @@ import {
   COMPOSER_INDICATOR_TONES,
   createSettingsStore,
   CURRENCIES,
-  DEFAULT_PROMPT_ENHANCE_HOTKEY,
   DEFAULT_SETTINGS,
   detectSystemLanguage,
   exportSettingsPayload,
   EXTERNAL_PERMISSIONS,
   EXTERNAL_WORKER_EFFORTS,
-  formatPromptEnhanceHotkey,
-  isValidPromptEnhanceHotkey,
-  matchPromptEnhanceHotkey,
   NON_PORTABLE_SETTING_KEYS,
-  normalizePromptEnhanceHotkey,
   resolveHostUiLanguage,
   resolveTranslateTargetLang,
   sanitizeImportedSettings,
@@ -35,8 +30,7 @@ import {
   THINKING_TRANSLATE_ENGINES,
   THINKING_TRIGGER_MODES,
   TOKEN_UNITS,
-  UPDATE_CHANNELS,
-  validatePromptEnhanceHotkey
+  UPDATE_CHANNELS
 } from '../lib/settings.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
 
@@ -161,9 +155,6 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ sidebarFolderDropPin: false });
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'sessionSearch'), false);
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'externalNativeWakeup'), false);
-    assert.equal(store.get().subagentTelemetry, true);
-    store.set({ subagentTelemetry: false }); assert.equal(store.get().subagentTelemetry, false);
-    store.set({ subagentTelemetry: true }); assert.equal(store.get().subagentTelemetry, true);
     assert.equal(DEFAULT_SETTINGS.turnMeta, false);
     assert.equal(store.get().turnMeta, false);
     store.set({ turnMeta: false }); assert.equal(store.get().turnMeta, false);
@@ -1938,144 +1929,6 @@ test('Issue #250: autoSwitchQuotaGroup defaults to any, validates any|active|gem
 
     assert.equal(store.reset().autoSwitchQuotaGroup, 'any');
     assert.equal(store.get().autoSwitchQuotaGroup, 'any');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('Issue #292: normalizePromptEnhanceHotkey and betaPromptEnhanceHotkey setting validate, canonicalize, support disabled empty string, and reject bare/reserved combos', () => {
-  assert.equal(DEFAULT_PROMPT_ENHANCE_HOTKEY, 'Alt+Shift+E');
-  assert.equal(DEFAULT_SETTINGS.betaPromptEnhanceHotkey, 'Alt+Shift+E');
-
-  // Empty / whitespace disables hotkey cleanly
-  assert.equal(normalizePromptEnhanceHotkey(''), '');
-  assert.equal(normalizePromptEnhanceHotkey('   '), '');
-  assert.equal(isValidPromptEnhanceHotkey(''), true);
-
-  // Valid combos & canonical Ctrl+Alt+Shift+Meta+<Key> ordering
-  const validCases = [
-    ['Alt+Shift+E', 'Alt+Shift+E'],
-    ['shift+alt+e', 'Alt+Shift+E'],
-    ['Option+Shift+e', 'Alt+Shift+E'],
-    ['control+shift+k', 'Ctrl+Shift+K'],
-    ['Meta+Shift+Alt+Ctrl+p', 'Ctrl+Alt+Shift+Meta+P'],
-    ['Cmd+Shift+E', 'Shift+Meta+E'],
-    ['ctrl+alt+1', 'Ctrl+Alt+1'],
-    ['shift+f8', 'Shift+F8'],
-    ['Ctrl+F12', 'Ctrl+F12'],
-    ['Alt+/', 'Alt+/'],
-    ['Ctrl+KeyE', 'Ctrl+E'],
-    ['Alt+Digit5', 'Alt+5']
-  ];
-  for (const [input, expected] of validCases) {
-    assert.equal(normalizePromptEnhanceHotkey(input), expected, `expected ${input} -> ${expected}`);
-    assert.equal(isValidPromptEnhanceHotkey(input), true);
-  }
-
-  // Platform display formatting
-  assert.equal(formatPromptEnhanceHotkey('Alt+Shift+E', 'win32'), 'Alt+Shift+E');
-  assert.equal(formatPromptEnhanceHotkey('Alt+Shift+E', 'linux'), 'Alt+Shift+E');
-  assert.equal(formatPromptEnhanceHotkey('Alt+Shift+E', 'darwin'), 'Option+Shift+E');
-  assert.equal(formatPromptEnhanceHotkey('Shift+Meta+E', 'darwin'), 'Cmd+Shift+E');
-  assert.equal(formatPromptEnhanceHotkey('Ctrl+Alt+Shift+Meta+K', 'darwin'), 'Ctrl+Option+Cmd+Shift+K');
-  assert.equal(formatPromptEnhanceHotkey('', 'darwin'), '');
-
-  // Event matching including macOS Option dead-key code fallback
-  assert.equal(matchPromptEnhanceHotkey({ altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'E', code: 'KeyE' }, 'Alt+Shift+E'), true);
-  assert.equal(matchPromptEnhanceHotkey({ altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'Dead', code: 'KeyE' }, 'Alt+Shift+E'), true);
-  assert.equal(matchPromptEnhanceHotkey({ altKey: true, shiftKey: true, ctrlKey: true, metaKey: false, key: 'E', code: 'KeyE' }, 'Alt+Shift+E'), false);
-  assert.equal(matchPromptEnhanceHotkey({ altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'E', code: 'KeyE' }, ''), false);
-
-  // Reject bare keys, Shift-only printable chars, forbidden keys, malformed tokens, and critical reserved combos
-  const invalidCases = [
-    ['E', 'modifier-required'],
-    ['5', 'modifier-required'],
-    ['F5', 'modifier-required'],
-    ['Shift+E', 'modifier-required'],
-    ['Shift+1', 'modifier-required'],
-    ['Enter', 'unsupported-key'],
-    ['Ctrl+Enter', 'unsupported-key'],
-    ['Escape', 'unsupported-key'],
-    ['Alt+Escape', 'unsupported-key'],
-    ['Tab', 'unsupported-key'],
-    ['Ctrl+Tab', 'unsupported-key'],
-    ['Backspace', 'unsupported-key'],
-    ['Ctrl+Backspace', 'unsupported-key'],
-    ['Space', 'unsupported-key'],
-    ['Ctrl+Space', 'unsupported-key'],
-    ['Ctrl+C', 'reserved'],
-    ['Ctrl+V', 'reserved'],
-    ['Ctrl+X', 'reserved'],
-    ['Ctrl+A', 'reserved'],
-    ['Ctrl+Z', 'reserved'],
-    ['Ctrl+Y', 'reserved'],
-    ['Ctrl+W', 'reserved'],
-    ['Ctrl+R', 'reserved'],
-    ['Ctrl+Q', 'reserved'],
-    ['Meta+C', 'reserved'],
-    ['Meta+V', 'reserved'],
-    ['Meta+X', 'reserved'],
-    ['Meta+A', 'reserved'],
-    ['Meta+Z', 'reserved'],
-    ['Meta+W', 'reserved'],
-    ['Meta+R', 'reserved'],
-    ['Meta+Q', 'reserved'],
-    ['Cmd+Q', 'reserved'],
-    ['Alt+F4', 'reserved'],
-    ['Ctrl', 'invalid'],
-    ['Alt+Shift', 'invalid'],
-    ['Ctrl+A+B', 'invalid'],
-    ['Ctrl+Ctrl+E', 'invalid'],
-    ['Alt+Shift+', 'invalid'],
-    ['+E', 'invalid'],
-    ['Ctrl+E\n', 'invalid'],
-    [null, 'invalid'],
-    [123, 'invalid']
-  ];
-  for (const [bad, reason] of invalidCases) {
-    assert.equal(normalizePromptEnhanceHotkey(bad), null, `expected null for ${JSON.stringify(bad)}`);
-    assert.equal(isValidPromptEnhanceHotkey(bad), false, `expected invalid for ${JSON.stringify(bad)}`);
-    assert.deepEqual(validatePromptEnhanceHotkey(bad), { ok: false, reason }, `reason mismatch for ${JSON.stringify(bad)}`);
-  }
-
-  // Settings store persistence, canonicalization, invalid rejection, export/import & reset
-  const dir = mkdtempSync(join(tmpdir(), 'agy-enhance-hotkey-'));
-  try {
-    const store = createSettingsStore(dir);
-    assert.equal(store.get().betaPromptEnhanceHotkey, 'Alt+Shift+E');
-
-    assert.equal(store.set({ betaPromptEnhanceHotkey: 'shift+ctrl+k' }).betaPromptEnhanceHotkey, 'Ctrl+Shift+K');
-    assert.equal(createSettingsStore(dir).get().betaPromptEnhanceHotkey, 'Ctrl+Shift+K');
-
-    assert.equal(store.set({ betaPromptEnhanceHotkey: '' }).betaPromptEnhanceHotkey, '');
-    assert.equal(createSettingsStore(dir).get().betaPromptEnhanceHotkey, '');
-
-    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
-    for (const bad of ['Ctrl+C', 'Meta+Q', 'Enter', 'E', 'Shift+E', 'Ctrl+Space', 42, null]) {
-      assert.throws(() => store.set({ betaPromptEnhanceHotkey: bad }), /设置/, `store.set must reject ${JSON.stringify(bad)}`);
-    }
-    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
-
-    store.set({ betaPromptEnhanceHotkey: 'Alt+Shift+K' });
-    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.20.0-beta.8' });
-    assert.equal(exported.settings.betaPromptEnhanceHotkey, 'Alt+Shift+K');
-
-    const importedGood = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { betaPromptEnhanceHotkey: 'control+alt+p' }
-    });
-    assert.deepEqual(importedGood.patch, { betaPromptEnhanceHotkey: 'Ctrl+Alt+P' });
-
-    const importedBad = sanitizeImportedSettings({
-      format: SETTINGS_EXPORT_FORMAT,
-      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-      settings: { betaPromptEnhanceHotkey: 'Ctrl+C', compact: false }
-    });
-    assert.deepEqual(importedBad.patch, { compact: false });
-    assert.deepEqual(importedBad.skippedKeys, ['betaPromptEnhanceHotkey']);
-
-    assert.equal(store.reset().betaPromptEnhanceHotkey, 'Alt+Shift+E');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

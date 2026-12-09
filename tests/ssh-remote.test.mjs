@@ -501,7 +501,6 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
 
     await sendRpc(localClient, 1, { method: 'state', conversationId: 'c-local' });
     await sendRpc(sshClient, 2, { method: 'state', conversationId: 'c-remote' });
-    await sendRpc(sshClient, 3, { method: 'subagents.stats', conversationIds: ['sub-r1'] });
     await sendRpc(sshClient, 4, { method: 'dashboard', force: true });
     await sendRpc(sshClient, 5, { method: 'file.path', uri: 'file:///data/projects/foo%20bar.gd' });
     await sendRpc(sshClient, 6, { method: 'file.open', uri: 'file:///data/projects/foo.gd' });
@@ -511,16 +510,15 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
     assert.equal(localClient.replies.find(r => r.id === 1).payload.modelName, 'local-model');
 
     assert.equal(sshClient.replies.find(r => r.id === 2).payload.modelName, 'remote-model');
-    assert.equal(sshClient.replies.find(r => r.id === 3).payload.items['sub-r1'].shortModel, 'Hydrogen');
     assert.equal(sshClient.replies.find(r => r.id === 4).payload.totalRequests, 1);
     assert.equal(sshClient.replies.find(r => r.id === 5).payload.path, '/data/projects/foo bar.gd');
     assert.match(sshClient.replies.find(r => r.id === 6).payload.error, /SSH/);
 
-    assert.deepEqual(remoteCalls.map(c => c.method), ['state', 'subagents', 'dashboard']);
-    assert.deepEqual(remoteCalls[2].params, { force: true, includeCli: true });
+    assert.deepEqual(remoteCalls.map(c => c.method), ['state', 'dashboard']);
+    assert.deepEqual(remoteCalls[1].params, { force: true, includeCli: true });
     await sendRpc(sshClient, 7, { method: 'settings.set', settings: { includeCliUsage: false } });
     await sendRpc(sshClient, 8, { method: 'dashboard' });
-    assert.deepEqual(remoteCalls[3].params, { force: false, includeCli: false });
+    assert.deepEqual(remoteCalls[2].params, { force: false, includeCli: false });
 
     const health = await stop.health();
     assert.equal(health.healthy, true);

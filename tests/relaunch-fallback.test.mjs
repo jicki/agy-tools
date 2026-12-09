@@ -1242,7 +1242,7 @@ test('Issue #124: Aux Pane adopts latest release or re-checks on VERSION_CHANGED
   }
 });
 
-test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState and resets circuit, hot-reloads custom-i18n.json, stamps beta.ensureLoaded, and hardens beta.translateBatch', async () => {
+test('Issues #141, #145: native-host exposes proxy autoRelaunchState and resets circuit, hot-reloads custom-i18n.json', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-v2172-'));
   const portFile = join(dataDir, 'port');
   const origin = 'https://127.0.0.1:5088';
@@ -1251,21 +1251,13 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
   const replies = new Map();
   const hubEvals = [];
   const swarmEvals = [];
-  const translateBatchCalls = [];
-  const translateSingleCalls = [];
-  let pendingBatchCtrl = null;
-  let pendingThinkingCtrl = null;
   try {
     writeFileSync(portFile, '12388\n');
     writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
       enabled: true,
       language: 'zh-CN',
       proxyEnabled: true,
-      proxyUrl: 'http://127.0.0.1:7897',
-      betaThinkingTranslate: true,
-      betaActivityTranslate: true,
-      betaThinkingTrigger: 'auto',
-      betaThinkingEngine: 'free'
+      proxyUrl: 'http://127.0.0.1:7897'
     }));
     const nowMs = Date.now();
     writeFileSync(join(dataDir, 'relaunch-state.json'), JSON.stringify({
@@ -1292,49 +1284,12 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
       ]
     });
 
-    const mockTranslator = {
-      purgeCache() {},
-      async translate(opts) {
-        translateSingleCalls.push(opts);
-        if (opts.text === 'HOLD_THINKING') {
-          return await new Promise((resolve, reject) => {
-            pendingThinkingCtrl = { resolve, reject, signal: opts.signal };
-            opts.signal?.addEventListener('abort', () => {
-              const err = new Error('aborted');
-              err.name = 'AbortError';
-              reject(err);
-            });
-          });
-        }
-        return { ok: true, text: `ZH:${opts.text}`, cached: false, engine: opts.engine };
-      },
-      async translateBatch(opts) {
-        translateBatchCalls.push(opts);
-        if (opts.items?.[0] === 'HOLD_BATCH') {
-          return await new Promise((resolve, reject) => {
-            pendingBatchCtrl = { resolve, reject, signal: opts.signal };
-            opts.signal?.addEventListener('abort', () => {
-              const err = new Error('aborted');
-              err.name = 'AbortError';
-              reject(err);
-            });
-          });
-        }
-        return {
-          ok: true,
-          results: opts.items.map(t => ({ text: `ZH:${t}`, cached: false, skipped: false })),
-          engine: opts.engine
-        };
-      }
-    };
-
     stop = startNativeIntegration({
       portFile,
       dataDir,
       parseSessionData: () => ({}),
       onStatus: () => {},
       discover: async () => [],
-      translator: mockTranslator,
       scheduleRelaunch: () => ({ scheduled: true, target: join(dataDir, 'Antigravity.exe') }),
       verifyRelaunch: async scheduled => ({ ...scheduled, scheduled: true, confirmed: true, manualRestartRequired: false }),
       connect: async wsUrl => {
@@ -1404,54 +1359,6 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
     await stop.check();
     assert.ok(hubEvals.some(e => e.includes('globalThis.__agyCustomI18n=[["Hello World","你好世界"]]') && e.includes('rescan?.()')));
     assert.ok(swarmEvals.some(e => e.includes('globalThis.__agyCustomI18n=[["Hello World","你好世界"]]') && e.includes('rescan?.()')));
-
-    // 3. PR #143: beta.ensureLoaded embeds SHA-256 __stamp
-    hubEvals.length = 0;
-    const loaded = await callRpc(6, { method: 'beta.ensureLoaded' });
-    assert.equal(loaded.ok, true);
-    assert.ok(hubEvals.some(e => e.includes('globalThis.__agyBetaAi.__stamp=')));
-
-    // 4. PR #143: beta.translateThinking supports stream: false (no onDelta callback)
-    const noStream = await callRpc(7, { method: 'beta.translateThinking', text: 'Check stream', stream: false });
-    assert.equal(noStream.ok, true);
-    assert.equal(translateSingleCalls.at(-1).onDelta, undefined);
-
-    // 5. PR #143: beta.translateBatch caps at 16 items & 1000 chars and sets maxConcurrency=4 for free engine
-    const oversized = Array.from({ length: 20 }, (_, i) => `item-${i}-` + 'a'.repeat(1200));
-    const batchOk = await callRpc(8, { method: 'beta.translateBatch', reqId: 'act-1', items: oversized });
-    assert.equal(batchOk.ok, true);
-    assert.equal(batchOk.items.length, 16);
-    assert.equal(batchOk.results.length, 16);
-    assert.equal(translateBatchCalls.at(-1).items.length, 16);
-    assert.equal(translateBatchCalls.at(-1).items[0].length, 1000);
-    assert.equal(translateBatchCalls.at(-1).maxConcurrency, 4);
-
-    // 6. Issue #271: beta.translateBatch stays allowed when betaThinkingTrigger === 'manual' (and even when betaThinkingTranslate === false)
-    await callRpc(9, { method: 'settings.set', settings: { betaThinkingTrigger: 'manual' } });
-    const manualAllowed = await callRpc(10, { method: 'beta.translateBatch', items: ['allowed-in-manual'] });
-    assert.equal(manualAllowed.ok, true);
-    assert.equal(manualAllowed.items.length, 1);
-
-    // 7. Disabling betaActivityTranslate aborts in-flight activity batch without aborting unrelated thinking request
-    await callRpc(11, { method: 'settings.set', settings: { betaThinkingTrigger: 'auto', betaActivityTranslate: true } });
-    const thinkingPromise = callRpc(12, { method: 'beta.translateThinking', reqId: 'trb-think-1', text: 'HOLD_THINKING' });
-    const batchPromise = callRpc(13, { method: 'beta.translateBatch', reqId: 'act-hold-1', items: ['HOLD_BATCH'] });
-    await new Promise(r => setTimeout(r, 20));
-    assert.ok(pendingBatchCtrl && pendingThinkingCtrl);
-
-    await callRpc(14, { method: 'settings.set', settings: { betaActivityTranslate: false } });
-    const batchAbortedReply = await batchPromise;
-    assert.equal(batchAbortedReply.ok, false);
-    assert.equal(batchAbortedReply.aborted, true);
-    assert.equal(pendingThinkingCtrl.signal.aborted, false, 'Unrelated thinking request must stay alive');
-    pendingThinkingCtrl.resolve({ ok: true, text: 'DONE', cached: false, engine: 'free' });
-    const thinkDone = await thinkingPromise;
-    assert.equal(thinkDone.ok, true);
-    assert.equal(thinkDone.text, 'DONE');
-    const disabledDenied = await callRpc(15, { method: 'beta.translateBatch', items: ['blocked'] });
-    assert.equal(disabledDenied.ok, false);
-    assert.equal(disabledDenied.code, 'disabled');
-    assert.deepEqual(disabledDenied.items, []);
   } finally {
     await stop?.();
     globalThis.fetch = fetchBefore;

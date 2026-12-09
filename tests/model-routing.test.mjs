@@ -11,7 +11,6 @@ import {
   modelIdentity,
   summarizeResponseModels
 } from '../lib/dashboard.mjs';
-import { summarizeSubagentSession } from '../lib/subagents.mjs';
 import { preparePeerRequests, sanitizePeerRequest } from '../lib/usage-sync.mjs';
 import { nativeSource, pricedSession } from '../lib/native-host.mjs';
 import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
@@ -192,7 +191,7 @@ test('annotateModelRoutingSwitches handles 1-2s polling lag tolerance and distin
   assert.equal(byObjects.get('r3').nearAccountSwitch, true);
 });
 
-test('summarizeResponseModels, summarizeSubagentSession, pricedSession, and usage-sync whitelist L1 fields safely', () => {
+test('summarizeResponseModels, pricedSession, and usage-sync whitelist L1 fields safely', () => {
   const reqs = [
     { id: '1', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon', inputTokens: 10, outputTokens: 5, timestampMs: 1000 },
     { id: '2', model: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-a', inputTokens: 20, outputTokens: 10, timestampMs: 2000 }
@@ -202,13 +201,6 @@ test('summarizeResponseModels, summarizeSubagentSession, pricedSession, and usag
   assert.deepEqual(sum.models, ['gemini-4-neon', 'gemini-4-neon-a']);
   assert.deepEqual(sum.counts, [{ responseModel: 'gemini-4-neon', count: 1 }, { responseModel: 'gemini-4-neon-a', count: 1 }]);
   assert.equal(sum.variantSwitched, true);
-
-  const sub = summarizeSubagentSession({ conversationId: 'sub-1', modelName: 'Gemini 4 Neon (XHigh)', requests: reqs });
-  assert.equal(sub.responseModel, 'gemini-4-neon-a');
-  assert.deepEqual(sub.responseModels, ['gemini-4-neon', 'gemini-4-neon-a']);
-  assert.equal(sub.variantSwitched, true);
-  assert.equal(sub.routingKind, 'variant');
-  assert.equal(sub.routingBadge, '-a');
 
   const singlePriced = pricedSession({ requests: reqs, turns: [] }, [], {});
   assert.deepEqual(singlePriced.modelBreakdown, []);

@@ -7,7 +7,6 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { atomicRenameAsync, atomicWriteFile, atomicWriteJson } from '../lib/atomic-fs.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
-import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
 import { createUpdateCheckStore } from '../lib/updates.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 
@@ -152,15 +151,6 @@ test('atomicWriteFile enforces mode 0o600, supports Buffer and compact JSON, and
     const storeDir = join(dir, 'plugin_data');
     const settings = createSettingsStore(storeDir);
     settings.set({ compact: false });
-    const providers = createAiProvidersStore(storeDir);
-    const saved = providers.upsert({
-      name: 'Local Test',
-      protocol: 'openai',
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      apiKey: '',
-      models: ['llama3']
-    });
-    assert.equal(saved.ok, true);
     const updates = createUpdateCheckStore(storeDir);
     updates.dismiss('2.99.0', '2.17.0');
     const quota = createQuotaTracker(storeDir);

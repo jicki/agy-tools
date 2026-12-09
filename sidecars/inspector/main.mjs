@@ -5,7 +5,6 @@ import { getAppDataDir, listRecentConversations, resolveConversationId, parseSes
 import { flushPendingAnalyticsWrites } from '../../lib/analytics.mjs';
 import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
-import { handleSidecarExternalWake, isAgentApiWakeAvailable } from '../../lib/external-wakeup.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
 import { createExchangeRateStore } from '../../lib/pricing.mjs';
@@ -180,19 +179,8 @@ if (isDirectRun) {
     onSetSettings: patch => {
       const prev = settings.get();
       const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
-      if (
-        Object.hasOwn(DEFAULT_SETTINGS, 'betaSidebarTitleTranslateSince') &&
-        nextPatch &&
-        nextPatch.betaSidebarTitleTranslate === true &&
-        !prev.betaSidebarTitleTranslate &&
-        !(Number(nextPatch.betaSidebarTitleTranslateSince) > 0)
-      ) {
-        nextPatch.betaSidebarTitleTranslateSince = Date.now();
-      }
       const next = settings.set(nextPatch);
-      if (prev.betaThinkingTranslate && !next.betaThinkingTranslate) stop.purgeTranslateCache?.();
       if ((prev.officePreview && !next.officePreview) || (prev.enabled && !next.enabled)) stop.disposeOfficePreview?.();
-      stop.syncTitleRenamer?.();
       if (next.currency && next.currency !== 'USD') void fxStore.refresh({ currency: next.currency }).catch(() => {});
       return next;
     },
@@ -214,22 +202,11 @@ if (isDirectRun) {
       await flushPendingAnalyticsWrites({ timeoutMs: 2000 });
     }
   };
-  const runtimeHealth = async () => ({
-    ...(await stop.health()),
-    externalWakeCapable: isAgentApiWakeAvailable(process.env)
-  });
   const close = await serveRuntime({
     directory: join(paths.data, 'runtime'),
     version,
     stop: stopWithFlush,
-    health: runtimeHealth,
-    onExternalWake: ({ batchId, generation, wakeToken }) => handleSidecarExternalWake({
-      dataDir: paths.data,
-      batchId,
-      generation,
-      wakeToken,
-      env: process.env
-    })
+    health: () => stop.health()
   });
   let shuttingDown = false;
   for (const event of ['SIGINT', 'SIGTERM']) {
