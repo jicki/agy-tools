@@ -70,7 +70,7 @@ function createQuotaPanelHarness({
   };
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replaceAll('export function', 'function');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replaceAll('export function', 'function');
-  const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8')}`;
   const currentOpts = {
     enabled: true,
     language: 'zh-CN',
