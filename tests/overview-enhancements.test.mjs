@@ -490,25 +490,25 @@ test('QuickPopover renders the compact context and quota card', () => {
   assert.equal(ui.collectText(ui.find(tree, 'agy-quick-speed')).trim(), '5.9 tok/s');
   assert.equal(ui.collectText(ui.find(tree, 'agy-quick-sub')).trim(), 'Sub: 1/3');
 
-  // Three meters, tightest bucket per window
+  // Three meters, tightest bucket per window; quota meters show remaining share like the overview quota row
   const contextText = ui.collectText(ui.find(tree, 'agy-quick-meter-context'));
   assert.ok(contextText.includes('上下文'));
-  assert.ok(contextText.includes('19.1%'));
+  assert.ok(contextText.includes('19.1%'), 'context meter keeps the used percentage');
   assert.ok(contextText.includes('191K / 1M'));
   assert.equal(ui.find(tree, 'agy-quick-meter-context').props['data-tone'], undefined);
 
   const fiveText = ui.collectText(ui.find(tree, 'agy-quick-meter-5h'));
   assert.ok(fiveText.includes('5 小时'));
-  assert.ok(fiveText.includes('99%'));
+  assert.ok(fiveText.includes('1%'), 'tightest 5h bucket keeps 1% remaining');
   assert.ok(fiveText.includes('4h 57m'));
-  assert.equal(ui.find(tree, 'agy-quick-meter-5h').props['data-tone'], undefined);
+  assert.equal(ui.find(tree, 'agy-quick-meter-5h').props['data-tone'], 'warning', '5h quota at 1% remaining is warned');
 
   const weeklyMeter = ui.find(tree, 'agy-quick-meter-weekly');
   const weeklyText = ui.collectText(weeklyMeter);
   assert.ok(weeklyText.includes('周额度'));
-  assert.ok(weeklyText.includes('80%'));
+  assert.ok(weeklyText.includes('20%'), 'tightest weekly bucket keeps 20% remaining');
   assert.ok(weeklyText.includes('1d 2h'));
-  assert.equal(weeklyMeter.props['data-tone'], 'warning', 'weekly quota at 80% used is warned');
+  assert.equal(weeklyMeter.props['data-tone'], 'warning', 'weekly quota at 20% remaining is warned');
 
   // Footer link opens the full page
   const footLink = ui.find(tree, 'agy-quick-foot-link');
@@ -517,6 +517,49 @@ test('QuickPopover renders the compact context and quota card', () => {
   footLink.props.onClick({ preventDefault() {} });
   assert.equal(opened, 'overview');
   ui.dispose();
+});
+
+test('QuickPopover quota meters warn only when 20% or less remains', () => {
+  const now = Date.now();
+  const state = { conversationId: 'c1', modelName: 'Gemini 4 Neon (High)', contextWindow: { usedTokens: 1000, maxTokens: 1000000, usedPercent: 0.1 }, telemetry: {} };
+  const pctOf = (ui, tree, id) => ui.collectText(ui.find(tree, id).children[2]).trim();
+  const openCard = ui => {
+    let tree = ui.renderQuickPopover();
+    ui.find(tree, 'agy-titlebar-quick-trigger').props.onClick();
+    return ui.renderQuickPopover();
+  };
+
+  // Comfortable headroom: 80% / 50% remaining stays on the primary tone
+  const roomy = createOverviewHarness(null, { language: 'zh-CN' }, {
+    state,
+    account: { groups: [{ displayName: 'Claude/GPT', buckets: [
+      { bucketId: 'five-hour', window: '5h', remainingFraction: 0.8, resetTimeMs: now + 4 * 3600_000 },
+      { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now + 3 * 86400_000 }
+    ] }] },
+    adapter: {}
+  });
+  let tree = openCard(roomy);
+  assert.equal(pctOf(roomy, tree, 'agy-quick-meter-5h'), '80%');
+  assert.equal(pctOf(roomy, tree, 'agy-quick-meter-weekly'), '50%');
+  assert.equal(roomy.find(tree, 'agy-quick-meter-5h').props['data-tone'], undefined, '80% remaining is not warned');
+  assert.equal(roomy.find(tree, 'agy-quick-meter-weekly').props['data-tone'], undefined, '50% remaining is not warned');
+  roomy.dispose();
+
+  // Edges: a full window reads 100%, an exhausted one reads 0% and warns
+  const edges = createOverviewHarness(null, { language: 'zh-CN' }, {
+    state,
+    account: { groups: [{ displayName: 'Claude/GPT', buckets: [
+      { bucketId: 'five-hour', window: '5h', remainingFraction: 1, resetTimeMs: now + 5 * 3600_000 },
+      { bucketId: 'weekly', window: 'weekly', remainingFraction: 0, resetTimeMs: now + 60_000 }
+    ] }] },
+    adapter: {}
+  });
+  tree = openCard(edges);
+  assert.equal(pctOf(edges, tree, 'agy-quick-meter-5h'), '100%');
+  assert.equal(edges.find(tree, 'agy-quick-meter-5h').props['data-tone'], undefined, '100% remaining is not warned');
+  assert.equal(pctOf(edges, tree, 'agy-quick-meter-weekly'), '0%');
+  assert.equal(edges.find(tree, 'agy-quick-meter-weekly').props['data-tone'], 'warning', '0% remaining is warned');
+  edges.dispose();
 });
 
 test('QuickPopover falls back to dashes and a skeleton track without quota or context data', () => {
