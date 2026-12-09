@@ -29,31 +29,12 @@ test('sidecar 版本环境变量改名为 AGY_TOOLS_VERSION', () => {
   assert.ok(read('sidecars/inspector/sidecar.json').includes('AGY_TOOLS_VERSION'));
 });
 
-test('设置项收敛为 85 个键', async () => {
+test('设置项收敛为 12 个键', async () => {
   const { DEFAULT_SETTINGS } = await import('../lib/settings.mjs');
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
-    'accountPrivacyMode',     'accountQuotaWindow',     'accountSwitcher',     'accountViewMode',
-    'autoCollapseMcpMode',     'autoCollapseMcpTools',     'autoExpandThinking',     'autoSwitchAccount',
-    'autoSwitchQuotaGroup',     'betaActivityTranslate',     'betaAiEnhanceEffort',     'betaAiEnhanceModel',
-    'betaAiModel',     'betaAiPredictEffort',     'betaAiPredictModel',     'betaAiTranslateEffort',
-    'betaAiTranslateModel',     'betaComposerPredict',     'betaPromptEnhance',     'betaPromptEnhanceContext',
-    'betaPromptEnhanceGlobalRules',     'betaPromptEnhanceHistory',     'betaPromptEnhanceInstructions',     'betaSidebarTitlePrompt',
-    'betaSidebarTitleTranslate',     'betaThinkingDisplay',     'betaThinkingEngine',     'betaThinkingTranslate',
-    'betaThinkingTrigger',     'betaTranslateTargetLang',     'compact',     'composerHideVoiceButton',
-    'composerIndicatorCompact',     'composerIndicatorTone',     'composerQuota',     'composerQuotaWindow',
-    'contextLimit',     'contextRing',     'customFont',     'customFontWeight',
-    'disabledAcpSourceIds',     'efficientIO',     'enabled',     'externalAllowModelOverride',
-    'externalClaudeEffort',     'externalCodexEffort',     'externalCodexServiceTier',     'externalPermission',
-    'externalSubagents',     'externalWorkerEffort',     'externalWorkerTarget',     'extraAcpDirs',
-    'fileContextMenu',     'hideClaudeQuota',     'includeCliUsage',     'includeExternalAcp',
-    'includeOrcaAcp',     'includeT3Acp',     'keepOverviewOpen',     'keepTurnOutline',
-    'language',     'localHtmlPreview',     'localizeHostUi',     'macAutoRelaunch',
-    'messageEdit',     'multiAccount',     'officePreview',     'overviewCodexQuota',
-    'overviewQuota',     'overviewRange',     'pasteCollapse',     'pasteCollapseThreshold',
-    'pinOverview',     'progress',     'responseBranch',     'sessionContextLimit',
-    'sidebarProjectLimit',     'speedStats',     'sshCommandPaste',     'stageUpdates',
-    'timing',     'titlebarQuickPanel',     'tokenUnit',     'toolDetails',
-    'turnMeta',
+    'compact', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
+    'localizeHostUi', 'overviewQuota', 'pinOverview', 'progress',
+    'quickOverview', 'responseBranch', 'speedStats',
   ]);
 });
 
