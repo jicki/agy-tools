@@ -7,7 +7,8 @@ import { sendHostReply } from '../lib/native-host.mjs';
 
 const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
-const source = `${fontsCode}\n${anchorsCode}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
+const themesCode = readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
+const source = `${fontsCode}\n${themesCode}\n${anchorsCode}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
 
 function page(ready = false) {
   const callbacks = new Map();
@@ -48,9 +49,9 @@ test('new-document injection waits for head and body and initializes exactly onc
   p.callbacks.get('DOMContentLoaded')[0]();
   assert.equal(p.context.__agyPowertools.status.healthy, true);
   assert.equal(p.context.__agyPowertoolsPending, undefined);
-  assert.equal(p.nodes.length, 2);
+  assert.equal(p.nodes.length, 3);
   vm.runInContext(source, p.context);
-  assert.equal(p.nodes.length, 2);
+  assert.equal(p.nodes.length, 3);
 });
 
 test('already-loaded injection initializes without waiting and disposes cleanly', () => {
@@ -972,8 +973,8 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
   });
   vm.runInContext(source, ctx);
 
-  // Lazy creation: only densityStyle and fontSizeStyle exist at boot, with both light and .dark rules
-  assert.equal(created.length, 2);
+  // Lazy creation: densityStyle, fontSizeStyle and themeStyle exist at boot; the tooltip CSS carries both light and .dark rules
+  assert.equal(created.length, 3);
   assert.match(created[0].textContent, /\.pt-tip-pop\{[^}]*background:var\(--card\)[^}]*color:var\(--foreground\)/);
   assert.match(created[0].textContent, /\.dark \.pt-tip-pop\{/);
   assert.match(created[0].textContent, /\.pt-tip-pop\[data-mono=true\]\{/);
@@ -1001,7 +1002,7 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
 
   // Cold hover waits for 180ms intent delay before creating/opening the portal
   fire('pointerover', { target: trailNode });
-  assert.equal(created.length, 2);
+  assert.equal(created.length, 3);
   const tipTimer = timers.find(t => !t.cleared && t.ms === 180);
   assert.ok(tipTimer);
   tipTimer.fn();
@@ -1039,7 +1040,7 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
 });
 
 test('native-panels and native-ui replace raw HTML/SVG title tooltips with theme-adaptive data-pt-tip attributes', () => {
-  const panelsSrc = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsSrc = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const uiSrc = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
   assert.equal(panelsSrc.includes("h('title'"), false);
   assert.match(panelsSrc, /pt-trail-node'[^\n]*'data-pt-tip':call\.detail\|\|call\.label,'data-pt-tip-mono':call\.detail\?'true':undefined,'data-pt-tip-place':'left'/);
@@ -1396,7 +1397,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
 
 
 test('management Page scrolls within its tab viewport, keeps its header fixed, and resets scroll on tab switch', () => {
-  const panelsCode = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const styles = [];
   const states = [];
   const refs = [];
@@ -2725,7 +2726,7 @@ test('duration carries >= 1h and tokens carry >= 1e9 to B across SessionStatsDet
 });
 
 test('QuickPopover tracks available width and preserves its content and width during dismissal', () => {
-  const panelsCode = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const styles = [];
   const states = [];
   const effects = [];
@@ -3232,7 +3233,7 @@ test('Issue #114: pinOverview keeps Overview docked in narrow windows, mounts in
 });
 
 test('Issue #114: Settings panel renders two groups and places pinOverview below keepOverviewOpen under Stats', () => {
-  const panelsCode = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const hookStore = new Map();
   let curHooks = [];
   let stateIdx = 0;
@@ -3335,7 +3336,7 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
   const rows = findAll(tree, n => n.type === 'row' && typeof n.props?.['data-testid'] === 'string');
   const rowIds = rows.map(r => r.props['data-testid']);
   assert.deepEqual(rowIds, [
-    'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize',
+    'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize', 'agy-setting-row-theme',
     'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
     'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch',
     'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam'
@@ -3854,7 +3855,7 @@ test('Requests table formats timestamps as 19-char YYYY-MM-DD HH:mm:ss across lo
     Uy: props => ({ type: 'button', props, children: props.children || [] }),
     dq: props => ({ type: 'icon', props, children: [] })
   });
-  vm.runInContext(fontsCode + anchorsCode + readFileSync('lib/native-panels.js', 'utf8'), ctx);
+  vm.runInContext(fontsCode + themesCode + anchorsCode + readFileSync('lib/native-panels.js', 'utf8'), ctx);
 
   const expand = node => !node || typeof node !== 'object' ? node : Array.isArray(node) ? node.map(expand) : typeof node.type === 'function' ? expand(node.type({ ...(node.props || {}), children: node.children })) : { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
   const findByTestId = (node, id) => !node || typeof node !== 'object' ? null : Array.isArray(node) ? node.reduce((hit, n) => hit || findByTestId(n, id), null) : node.props?.['data-testid'] === id ? node : findByTestId(node.children, id);
@@ -3941,7 +3942,7 @@ test('same-version bundleHash mismatch disposes and re-initializes native-ui and
 });
 
 test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, zh-CN headers, and dash for missing samples', () => {
-  const panelsSrc = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsSrc = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardSrc = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/\bexport\s+/g, '');
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
   const now = Date.now();

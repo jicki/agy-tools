@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { createSettingsStore, DEFAULT_SETTINGS, normalizeSettings, resolveHostUiLanguage } from '../lib/settings.mjs';
 import * as settingsModule from '../lib/settings.mjs';
 
-const RETAINED_KEYS = ['enabled', 'fontSize', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'composerBeam'];
+const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'composerBeam'];
+const NON_BOOLEAN_KEYS = ['fontSize', 'theme'];
 
 function withStore(t, prefix = 'agy-settings-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -14,11 +15,12 @@ function withStore(t, prefix = 'agy-settings-') {
   return { directory, file: join(directory, 'settings.json'), store: createSettingsStore(directory) };
 }
 
-test('DEFAULT_SETTINGS has exactly the fourteen retained keys with their defaults', () => {
+test('DEFAULT_SETTINGS has exactly the fifteen retained keys with their defaults', () => {
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...RETAINED_KEYS].sort());
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     enabled: true,
     fontSize: 15,
+    theme: 'auto',
     compact: true,
     contextRing: true,
     speedStats: true,
@@ -66,7 +68,7 @@ test('settings persist, merge safely, and reject unknown options without changin
 
 test('every boolean key validates strictly and persists', t => {
   const { directory, store } = withStore(t);
-  for (const key of RETAINED_KEYS.filter(k => k !== 'fontSize')) {
+  for (const key of RETAINED_KEYS.filter(k => !NON_BOOLEAN_KEYS.includes(k))) {
     for (const bad of ['true', 'false', 1, 0, null, {}]) assert.throws(() => store.set({ [key]: bad }), /设置选项无效/, `${key}=${String(bad)}`);
     const flipped = !DEFAULT_SETTINGS[key];
     assert.equal(store.set({ [key]: flipped })[key], flipped);
@@ -93,6 +95,25 @@ test('fontSize accepts integers 12..18 and rejects everything else', t => {
   assert.equal(store.get().compact, false);
   writeFileSync(file, JSON.stringify({ fontSize: '15' }));
   assert.equal(store.get().fontSize, 15);
+});
+
+test('theme defaults to auto, accepts presets and falls back on anything else', t => {
+  const { directory, file, store } = withStore(t, 'agy-theme-');
+  assert.equal(store.get().theme, 'auto');
+  for (const preset of ['warm', 'morandi', 'midnight', 'forest']) {
+    assert.equal(store.set({ theme: preset }).theme, preset);
+    assert.equal(createSettingsStore(directory).get().theme, preset);
+  }
+  const before = readFileSync(file, 'utf8');
+  for (const bad of ['', 'Warm', 'sepia', 'auto ', 0, 1, true, false, null, undefined, ['warm'], { theme: 'warm' }]) {
+    assert.throws(() => store.set({ theme: bad }), /设置选项无效/, JSON.stringify(bad));
+    assert.equal(readFileSync(file, 'utf8'), before);
+  }
+  // 磁盘上的非法值回落为 auto，而不是整份丢弃。
+  writeFileSync(file, JSON.stringify({ theme: 'sepia', compact: false }));
+  assert.equal(store.get().theme, 'auto');
+  assert.equal(store.get().compact, false);
+  assert.equal(store.reset().theme, 'auto');
 });
 
 test('legacy settings.json keys are dropped on load and never written back', t => {

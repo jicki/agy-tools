@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
+const source = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
 
 function matchesSimple(el, part) {
   const s = part.trim();

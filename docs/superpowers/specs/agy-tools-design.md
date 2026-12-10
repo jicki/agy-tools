@@ -19,6 +19,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 后续追加：
 
 5. 侧栏运行态监控与两种流光（侧栏运行中扫光、工作时输入框流光），固定 sweep 样式与 gemini 三色，见 4.5。
+6. 主题预设（跟随客户端 / 暖纸 / 莫兰迪 / 午夜 / 森林），只作用于插件自身容器，见 4.6。
 
 ## 2. 范围
 
@@ -28,9 +29,9 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 
 > `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。
 
-**注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
+**注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-themes.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
 
-> 前九个文件被 `nativeSource()`（`lib/native-host.mjs:590-598`）拼进同一个 IIFE，共享闭包作用域，任删其一都要同步拼接表与 `lib/package.mjs:22` 的必需清单。
+> 前十个文件被 `nativeSource()`（`lib/native-host.mjs:590-598`）拼进同一个 IIFE，共享闭包作用域，任删其一都要同步拼接表与 `lib/package.mjs:22` 的必需清单。
 > `lib/sidecar-ui.mjs` 不可删：`sidecars/inspector/sidecar.json` 的 `entrypoint` 指向它承载的 aux pane 页面，宿主按此拉起 sidecar；本版把它收缩为承载 CDP 注入脚本的最小页面，不保留上游的独立面板内容。
 
 **数据层**：`lib/session-parser.mjs`、`lib/database.mjs`、`lib/protobuf.mjs`、`lib/context.mjs`、`lib/cache.mjs`、`lib/dashboard.mjs`、`lib/quota.mjs`、`lib/model-context.mjs`、`lib/progress.mjs`、`lib/analytics.mjs`。
@@ -111,7 +112,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 1. **输入框内联指标**：在 `[data-testid="model-selector-trigger"]` 同级后端插入两个 chip —— 上下文占用百分比（形如 `51.9%`）与实时速度（形如 `28.7 tok/s`）。默认开启，可单独关闭。
 2. **快捷概览卡片**（截图 #1）：模型名 + tok/s + 子智能体计数 + 三条进度条（上下文 / 5 小时 / 周额度），每条含百分比、绝对量与重置倒计时；上下文条按占用比例着色，5 小时与周额度超过阈值转为琥珀色。默认开启。
 3. **右侧概览「当前额度」行**：沿用上游 `OverviewQuota`，显示 5 小时与周额度百分比与重置时间。
-4. **本地用量页**：保留 `panels.Page` 的精简版，路由由 `/powertools` 改为 `/agy-tools`，左栏入口改名。页面只含两块——「用量」与「设置」。用量区展示今日 / 本周的请求数、输入与输出 token、缓存命中率、5 小时与周额度；**不含费用、单价、事件表与模型健康度**。设置区即第 5 节的 14 个键，分「外观」与「统计」两组。
+4. **本地用量页**：保留 `panels.Page` 的精简版，路由由 `/powertools` 改为 `/agy-tools`，左栏入口改名。页面只含两块——「用量」与「设置」。用量区展示今日 / 本周的请求数、输入与输出 token、缓存命中率、5 小时与周额度；**不含费用、单价、事件表与模型健康度**。设置区即第 5 节的 15 个键，分「外观」与「统计」两组。
 
 计算口径（不得改动）：
 
@@ -142,6 +143,17 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 - 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启），位于「外观」组。
 - **不做**：3D 任务进度粒子球、流光配色/速度/粗细调节面板、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数。
 
+### 4.6 主题预设
+
+- `lib/native-themes.js`（与 `native-fonts.js` 同级，被 `nativeSource()` 拼进同一 IIFE）提供 `AGY_THEMES` / `AGY_THEME_LABELS` / `resolveTheme()` / `buildThemeCss()`；设置值为 `auto`（默认）、`warm`、`morandi`、`midnight`、`forest`，未知值一律回落 `auto`。
+- **作用域约束**：生成的 CSS 只写作 `html[data-agy-theme="<预设>"] :is([data-agy-powertools-root], .pt-page, .agy-quick-card, .agy-composer-beam, …)`，在插件容器上**重新定义** `--background`、`--card`、`--foreground`、`--muted-foreground`、`--border`、`--secondary`、`--primary`、`--sidebar-muted`、`--popover` 等变量，靠 CSS 变量的子树下传生效。**不得**出现 `:root`，也**不得**用 `document.documentElement.style.setProperty` 改宿主的这些变量——那会把 Antigravity 原生界面一起改色。`tests/themes.test.mjs` 对这两条做回归断言。
+- `auto` 返回空字符串并移除 `data-agy-theme`，配色完全沿用宿主（含宿主自身的浅色/暗色切换）。
+- 渲染端（`native-ui.js`）维护一个 `#agy-tools-theme` `<style>`，与字号样式并列；`applyTheme()` 在初始化、`acceptSettings` 与 `dispose()` 里同步属性与样式内容。
+- 正文与次要文字的每组预设对比度 ≥ 4.5:1，由测试按 WCAG 相对亮度校验。
+- 会被 portal 到 `document.body` 的插件浮层（`.pt-popover-card`、`.pt-tip-pop`、`.pt-burn-pop`）同样列入选择器，否则午夜预设下正文变了、浮层还是宿主的浅色。
+- 适配：计划徽章与来源标签原本各写一套浅色 + `.dark` 覆盖，改为由色相经 `color-mix()` 与 `--card` / `--foreground` / `--border` 推导，宿主 `.dark` 类不再参与；状态色（琥珀、红、绿）与 gemini 三色流光的固定值保留。
+- **不做**：自定义配色、修改宿主变量、按会话覆盖主题。
+
 ## 5. 配置
 
 `plugin_data/agy-tools/settings.json`，扁平 JSON，白名单校验，未知键拒绝。
@@ -150,6 +162,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 |---|---|---|
 | `enabled` | `true` | 插件总开关 |
 | `fontSize` | `15` | 12–18 px |
+| `theme` | `auto` | 插件界面主题：`auto` / `warm` / `morandi` / `midnight` / `forest` |
 | `compact` | `true` | 紧凑排版 |
 | `contextRing` | `true` | 输入框上下文百分比 |
 | `speedStats` | `true` | 输入框 tok/s |
@@ -198,7 +211,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 ## 9. 不做
 
-多账号切换、免 TUN 代理、SSH 远端、WSL2、外部子智能体、AI 翻译与提示词增强、意图预测、Office/HTML 预览、日历、多设备与 WebDAV 同步、更新渠道、自定义 CSS 主题、3D 任务进度粒子球、流光配色/速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、拖拽建项目、长文本转附件、搜索增强、费用与汇率、繁简转换、除简体中文外的界面语言。
+多账号切换、免 TUN 代理、SSH 远端、WSL2、外部子智能体、AI 翻译与提示词增强、意图预测、Office/HTML 预览、日历、多设备与 WebDAV 同步、更新渠道、自定义配色（仅内置四个预设，且只作用于插件容器）、3D 任务进度粒子球、流光配色/速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、拖拽建项目、长文本转附件、搜索增强、费用与汇率、繁简转换、除简体中文外的界面语言。
 
 ## 10. 许可与归属
 

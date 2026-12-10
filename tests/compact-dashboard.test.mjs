@@ -174,7 +174,7 @@ test('native-ui loadDashboard sends compactRows when codec is present, unpacks c
   assert.doesNotThrow(() => new vm.Script(bundle));
   assert.match(bundle, /encodeCompactRows,decodeCompactRows/);
 
-  const uiSource = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
+  const uiSource = `${readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function') + readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function')}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
   const attrs = new Set();
   const node = () => ({ dataset: {}, isConnected: false, append(c) { c.isConnected = true; }, setAttribute() {}, addEventListener() {}, remove() { this.isConnected = false; } });
   const document = {

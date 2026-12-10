@@ -7,9 +7,10 @@ import { summarizeRequests } from '../lib/dashboard.mjs';
 const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/;
 const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
+const themesCode = readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 
 function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
-  const panelsCode = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -713,7 +714,7 @@ test('Issue #275 Item 4: multi-account weekly source note', () => {
 });
 
 test('ProjectUsage calls useState hooks before checking D.summarizeProjects availability', () => {
-  const panelsCode = fontsCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
