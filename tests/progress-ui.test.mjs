@@ -1,6 +1,7 @@
 import test from'node:test';import assert from'node:assert/strict';import{readFileSync}from'node:fs';import vm from'node:vm';
 const fontsCode=readFileSync(new URL('../lib/native-fonts.js',import.meta.url),'utf8').replaceAll('export const','var').replaceAll('export function','function');
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
+const compatCode=readFileSync(new URL('../lib/native-compat.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const themesCode=readFileSync(new URL('../lib/native-themes.js',import.meta.url),'utf8').replaceAll('export const','var').replaceAll('export function','function');
 function render(status,tasks=[]){
  const R={createElement:(type,props,...children)=>({type,props:props||{},children}),useSyncExternalStore:(_,snapshot)=>snapshot()};
