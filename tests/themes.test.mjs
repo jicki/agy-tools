@@ -56,17 +56,22 @@ test('四个预设各自覆盖核心色板，midnight 声明暗色', () => {
   for (const theme of ['warm', 'morandi', 'forest']) assert.match(buildThemeCss(theme), /color-scheme:\s*light/);
 });
 
-test('选择器只命中插件容器，绝不写 :root 污染宿主变量', () => {
+test('主题挂在 html 主题属性上并作用于整个客户端，auto 不产出覆盖', () => {
+  assert.equal(buildThemeCss('auto'), '');
   for (const theme of PRESETS) {
     const css = buildThemeCss(theme);
-    const selector = css.slice(0, css.indexOf('{'));
-    for (const target of ['[data-agy-powertools-root]', '.pt-page', '.agy-quick-card']) {
-      assert.ok(selector.includes(target), `${theme} 选择器缺少 ${target}`);
-    }
-    // 关键回归保护：一旦有人把作用域写回 :root 或裸 html，宿主原生界面就会被一起改色。
+    const selector = css.slice(0, css.indexOf('{')).trim();
+    // 全局生效：选择器就是 html[data-agy-theme="…"]，不再收窄到插件容器
+    assert.equal(selector, `html[data-agy-theme="${theme}"]`, `${theme} 选择器应为全局主题属性`);
+    // 宿主在 body[data-agy-theme] 上重定义变量，必须再用更高特异性的 body 规则压过它
+    assert.ok(css.includes(`html[data-agy-theme="${theme}"] body{`), `${theme} 缺少 body 覆盖块`);
+    // 仍然拒绝 :root 与未限定属性名的 html，避免绕过设置项永久改色
     assert.equal(css.includes(':root'), false, `${theme} 不得出现 :root`);
     assert.equal(/html(?!\[data-agy-theme=)/.test(css), false, `${theme} 不得出现未限定主题属性的 html 选择器`);
-    assert.equal(selector.trim().startsWith('html[data-agy-theme='), true, `${theme} 必须挂在主题标记属性下`);
+    // 末尾兜底：确保确实覆盖了客户端底色/文字色变量
+    for (const name of ['--background', '--foreground', '--primary']) {
+      assert.ok(css.includes(name), `${theme} 缺少 ${name}`);
+    }
   }
 });
 
