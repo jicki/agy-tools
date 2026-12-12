@@ -23,17 +23,17 @@ test('版本比较按数字段', () => {
 
 test('已验证区间内放行，区间外与无法识别时停用', () => {
   assert.equal(SUPPORTED_CLIENT_MIN, '2.33.0');
-  assert.equal(SUPPORTED_CLIENT_MAX, '2.39.99');
-  for (const v of ['2.33.0', '2.35', '2.39.0', '2.39.99']) assert.equal(isClientSupported(v), true, v);
-  for (const v of ['2.32.9', '2.40.0', '3.0.0', 'unknown', '2.x']) assert.equal(isClientSupported(v), false, v);
+  assert.equal(SUPPORTED_CLIENT_MAX, '2.40.99');
+  for (const v of ['2.33.0', '2.35', '2.39.0', '2.40.0', '2.40.99']) assert.equal(isClientSupported(v), true, v);
+  for (const v of ['2.32.9', '2.41.0', '3.0.0', 'unknown', '2.x']) assert.equal(isClientSupported(v), false, v);
   // 读不到版本时放行：UA 解析失败不足以证明客户端变了
   assert.equal(isClientSupported(''), true);
 });
 
 test('停用原因区分无法识别与版本越界', () => {
   assert.match(unsupportedReason(''), /无法识别/);
-  assert.match(unsupportedReason('2.40.0'), /2\.40\.0/);
-  assert.match(unsupportedReason('2.40.0'), /2\.33\.0–2\.39\.99/);
+  assert.match(unsupportedReason('2.41.0'), /2\.41\.0/);
+  assert.match(unsupportedReason('2.41.0'), /2\.33\.0–2\.40\.99/);
 });
 
 test('应急放行开关只认 1', () => {

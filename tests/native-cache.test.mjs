@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createNativeDeclarationCache,declaredNativeNames} from '../lib/native-cache.mjs';
+import {createServer} from 'node:http';
+import {createNativeDeclarationCache,declaredNativeNames,readLocalBundle} from '../lib/native-cache.mjs';
 
 test('component cache reuses validated names across reconnects and processes, but refreshes changed builds',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'agy-component-cache-'));let parses=0;
@@ -57,4 +58,20 @@ test('component discovery falls back to page-context fetch when direct Node requ
     assert.equal(fallbackCalls,1);
     assert.deepEqual(names,['PageBound']);
   }finally{rmSync(directory,{recursive:true,force:true});}
+});
+
+test('readLocalBundle supports http loopback origins (Antigravity 2.40+) and rejects non-loopback hosts',async()=>{
+  const server=createServer((req,res)=>{
+    if(req.url==='/main.js'){res.writeHead(200,{'content-type':'application/javascript',etag:'"v240"'});res.end('const HttpBundle=1;');return;}
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const {port}=server.address();
+  try{
+    const res=await readLocalBundle(`http://127.0.0.1:${port}`);
+    assert.equal(res.status,200);
+    assert.equal(res.source,'const HttpBundle=1;');
+    assert.throws(()=>readLocalBundle('http://example.com'),/只支持本机界面/);
+    assert.throws(()=>readLocalBundle('file:///tmp/main.js'),/只支持本机界面/);
+  }finally{await new Promise(resolve=>server.close(resolve));}
 });
