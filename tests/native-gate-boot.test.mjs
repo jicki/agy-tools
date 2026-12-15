@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { nativeSource, restoreCheckExpression, nativeBundleHash } from '../lib/native-host.mjs';
 import { evaluateClientGate, createUnsupportedStub } from '../lib/native-compat.js';
+import { readFileSync } from 'node:fs';
+
+const pluginVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const origin = 'http://127.0.0.1:5000';
 const ua = version => `Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Antigravity/${version} Chrome/152.0 Electron/44.9.1 Safari/537.36`;
@@ -49,7 +52,7 @@ test('区间内版本照常进入指纹解析（对照组）', () => {
 });
 
 test('重新注入判断：门禁占位对象不触发重复注入，真实故障仍会恢复', () => {
-  const version = '2.20.0', hash = 'abc123';
+  const version = pluginVersion, hash = 'abc123';
   const restore = powertools => {
     const ctx = { location: { origin }, document: { readyState: 'complete' }, __agyPowertools: powertools };
     vm.createContext(ctx);
@@ -72,7 +75,7 @@ test('nativeSource 入口守卫与巡检使用同一判断', () => {
     console: { warn() {}, error() {} },
     setTimeout: () => 0,
     document: { head: {}, body: {}, readyState: 'complete' },
-    __agyPowertools: createUnsupportedStub({ version: '2.20.0', bundleHash: nativeBundleHash(), clientVersion: '2.99.0', reason: 'x' })
+    __agyPowertools: createUnsupportedStub({ version: pluginVersion, bundleHash: nativeBundleHash(), clientVersion: '2.99.0', reason: 'x' })
   };
   ctx.window = ctx; ctx.top = ctx;
   vm.createContext(ctx);

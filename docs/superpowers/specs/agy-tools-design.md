@@ -189,11 +189,14 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 - **版本门禁**：已验证 Antigravity 2.33–2.41；版本越界时停用界面注入（版本号不可解析时放行），判定在函数指纹解析之前，停用状态不会被巡检当作故障反复重注入；保留数据层，并在状态中给出原因；`AGY_TOOLS_FORCE_UI=1` 可临时放行。
 - **语义插入点**：会话行、输入框、输入框锚点、概览容器、标题栏按候选列表解析（testid 优先，结构与可访问性特征兜底），校验不通过则继续尝试下一候选。
+- **分级降级**：函数指纹分为核心（HC、IC、JC、Uy、dq）与可降级两类。核心缺失整体停用；可降级组件缺失或匹配不唯一时，改用简易替代件，并记录到 `__agyNativeDegraded` 与 sidecar `/health`，设置页顶部提示受影响的功能。
+- **热更新**：覆盖安装时，运行中的 Antigravity 会用新代码重启 sidecar 并重新注入；`install.mjs` 通过 `confirmActivation` 等待新版本健康后再提示「已生效」，沙箱安装（`--home`）跳过确认。
+- **兼容体检**：`scripts/compat-check.mjs` 汇总门禁、运行状态、页面锚点与 main.js 静态指纹，缺失时给出相近标识符作为改名线索；开发自用，不随插件安装。
 
 
 | 风险 | 说明 | 应对 |
 |---|---|---|
-| 函数指纹匹配失效 | `native-bindings.js` 用 `Function.prototype.toString()` 子串反查 20+ 个宿主组件，任一不匹配整套 UI 不加载 | 只保留四项功能用到的绑定；启动失败时降级为"仅数据层"并输出明确错误 |
+| 函数指纹匹配失效 | `native-bindings.js` 用 `Function.prototype.toString()` 子串反查 20+ 个宿主组件 | 只有 5 个核心组件缺失才降级为"仅数据层"并输出明确错误；其余按功能使用替代件；升级后先跑 `compat-check` |
 | 锚点漂移 | 全部锚点为宿主 `data-testid`，无 API 合约 | 集中在一个文件里定义锚点常量，缺失时跳过对应注入而不是整体失败 |
 | 闭包共享 | 12 个注入文件共享作用域，删改不同步会崩 | 删除任何文件必须同步 `nativeSource()` 拼接表与 `package.mjs` 必需清单 |
 | protobuf 字段硬编码 | `database.mjs` 字段号按 2.31.0 descriptor 核对 | 保持只读与容错；解析失败返回空而不是抛错 |
@@ -203,7 +206,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 全部在 macOS + Antigravity 2.39.0 上执行。
 
-1. `sh install.sh` 成功，`~/.gemini/config/config.json` 出现 `plugins['agy-tools']`，重启后侧栏出现入口。
+1. `sh install.sh` 成功，`~/.gemini/config/config.json` 出现 `plugins['agy-tools']`，首次安装重启后侧栏出现入口；客户端运行中覆盖安装时，脚本提示「已生效」且无需重启。
 2. 界面为简体中文：概览标签、设置页、输入框提示均为中文，无英文残留（宿主未提供译文的条目除外）。
 3. 输入框显示上下文百分比与 tok/s，数值随对话推进变化。
 4. 快捷概览卡片显示模型名、tok/s、子智能体计数与三条进度条，百分比与重置时间与右侧概览一致。

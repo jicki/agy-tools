@@ -92,3 +92,16 @@ test('遥测钩子与外部子代理入口已移除', () => {
   assert.equal(existsSync(join(root, 'scripts/external-agent-mcp.mjs')), false);
   assert.equal(existsSync(join(root, 'mcp_config.json')), false);
 });
+
+test('版本号只来自 package.json：元数据一致，渲染端不写死版本', () => {
+  const version = JSON.parse(read('package.json')).version;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(JSON.parse(read('plugin.json')).version, version);
+  assert.equal(JSON.parse(read('package-lock.json')).version, version);
+  assert.equal(JSON.parse(read('sidecars/inspector/sidecar.json')).env.AGY_TOOLS_VERSION, version);
+  for (const file of ['lib/native-ui.js', 'lib/native-client.js']) {
+    assert.doesNotMatch(read(file), /const version\s*=\s*'\d+\.\d+\.\d+'/, `${file} 不应写死版本号`);
+    assert.match(read(file), /globalThis\.__agyVersion/, `${file} 应读取注入的版本号`);
+  }
+  assert.match(read('lib/native-host.mjs'), /globalThis\.__agyVersion=\$\{JSON\.stringify\(pluginVersion\)\}/);
+});

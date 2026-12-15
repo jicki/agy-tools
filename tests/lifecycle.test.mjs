@@ -4,7 +4,7 @@ import fs, {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirS
 import {dirname,join,resolve,parse as parsePath} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import childProcess, {spawn,spawnSync} from 'node:child_process';
+import childProcess, {spawnSync} from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
@@ -12,7 +12,7 @@ import {pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
 import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,sha256,releaseName} from '../lib/package.mjs';
-import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries} from '../lib/lifecycle.mjs';
+import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,confirmActivation,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries} from '../lib/lifecycle.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 import {startNativeIntegration} from '../lib/native-host.mjs';
@@ -78,7 +78,7 @@ test('invalid package paths, checksums, versions and symlink destinations cannot
   const s=sandbox();try{
     for(const path of ['../outside','lib/../../outside','lib/CON','lib/x.','lib/C:\\outside']){const broken=structuredClone(original);broken.files[0].path=path;assert.throws(()=>validatePackage(broken));}
     const broken=structuredClone(original);broken.files[0].sha256='0'.repeat(64);assert.throws(()=>validatePackage(broken),/校验/);assert.throws(()=>decodePackage(encodePackage(original),'9.9.9'),/信息/);
-    const external=join(s.root,'external');mkdirSync(external);mkdirSync(join(s.paths.root,'config','plugins'),{recursive:true});symlinkSync(external,s.paths.installed,process.platform==='win32'?'junction':'dir');
+    const external=join(s.root,'external');mkdirSync(external);mkdirSync(join(s.paths.root,'config','plugins'),{recursive:true});symlinkSync(external,s.paths.installed,'dir');
     await assert.rejects(()=>installPlugin({bundle:original,home:s.home,stop}),/符号链接/);assert.deepEqual(readdirSync(external),[]);
   }finally{s.clean();}
 });
@@ -122,20 +122,6 @@ test('runtime shutdown uses a private local endpoint and never kills a process b
     await stopRuntimes(directory,{purge:true});assert.equal(stopped,true);assert.equal(exited,true);assert.equal(runtimeRecords(directory).length,0);
   }finally{await close?.();s.clean();}
 });
-
-test('Windows occupied working directories use verified file replacement and retain rollback support',{skip:process.platform!=='win32'},async()=>{
-  const s=sandbox();let child;
-  try{
-    await installPlugin({bundle:older,home:s.home,stop});mkdirSync(join(s.paths.installed,'lib','type-change'));writeFileSync(join(s.paths.installed,'lib','type-change','old'),'old');
-    child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:join(s.paths.installed,'sidecars','inspector'),windowsHide:true,stdio:'ignore'});await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
-    const changed=structuredClone(original),data=Buffer.from('new file');changed.files.push({path:'lib/type-change',data:data.toString('base64'),sha256:sha256(data)});
-    const result=await installPlugin({bundle:changed,home:s.home,stop});assert.equal(result.replacement,'in-place');assert.equal(readFileSync(join(s.paths.installed,'lib','type-change'),'utf8'),'new file');
-    await assert.rejects(()=>installPlugin({bundle:newer,home:s.home,stop,verify:async()=>{throw Error('bad startup');}}),error=>error.rolledBack===true);
-    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,original.version);
-  }finally{if(child?.pid){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;}s.clean();}
-});
-
-
 
 test('packaged README ships verbatim and carries no remote images',()=>{
   for(const name of ['README.md']){
@@ -181,67 +167,16 @@ test('release keeps atomic-fs and launch-macos, and omits retired modules, docs,
 function relocateGemini(s){
   const target=join(s.root,'relocated gemini');
   renameSync(s.paths.root,target);
-  symlinkSync(target,s.paths.root,process.platform==='win32'?'junction':'dir');
+  symlinkSync(target,s.paths.root,'dir');
   return target;
 }
 
-test('Issue #96: Windows relocated .gemini junction supports install, overwrite install, mid-operation TOCTOU pinning, and uninstall while rejecting inner/dangling/root links', { skip: process.platform !== 'win32' }, async () => {
-  const s = sandbox();
-  try {
-    const targetGemini = relocateGemini(s);
-    const marker = join(targetGemini, 'keep.txt');
-    writeFileSync(marker, 'keep');
-
-    // installationPaths keeps logical paths.root; maintenancePaths pins real destination
-    const realTargetGemini = realpathSync.native ? realpathSync.native(targetGemini) : realpathSync(targetGemini);
-    assert.equal(s.paths.root, join(resolve(s.home), '.gemini'));
-    assert.equal(lstatSync(s.paths.root).isSymbolicLink(), true);
-    assert.equal(maintenancePaths(s.home).root, realTargetGemini);
-
-    // 1. Fresh install + overwrite install through .gemini junction succeed
-    const installed = await installPlugin({ bundle: older, home: s.home, stop });
-    assert.equal(installed.version, older.version);
-    assert.equal(JSON.parse(readFileSync(join(targetGemini, 'config', 'plugins', 'agy-tools', 'plugin.json'), 'utf8')).version, older.version);
-
-    const updated = await installPlugin({ bundle: newer, home: s.home, stop });
-    assert.equal(updated.version, newer.version);
-    assert.equal(JSON.parse(readFileSync(join(targetGemini, 'config', 'plugins', 'agy-tools', 'plugin.json'), 'utf8')).version, newer.version);
-
-    // 2. Mid-operation TOCTOU junction swap is caught by assertPinnedPath without touching swapped target
-    const swappedTarget = join(s.root, 'swapped-gemini');
-    mkdirSync(join(swappedTarget, 'config', 'plugins', 'agy-tools'), { recursive: true });
-    writeFileSync(join(swappedTarget, 'sentinel.txt'), 'untouched');
-    await assert.rejects(() => installPlugin({
-      bundle: original,
-      home: s.home,
-      stop: async () => {
-        unlinkSync(s.paths.root);
-        symlinkSync(swappedTarget, s.paths.root, 'junction');
-      }
-    }), /目录已更改/);
-    assert.equal(readFileSync(join(swappedTarget, 'sentinel.txt'), 'utf8'), 'untouched');
-    // Restore original junction and verify uninstall leaves junction + marker intact
-    unlinkSync(s.paths.root);
-    symlinkSync(targetGemini, s.paths.root, 'junction');
-
-    const removed = await uninstallPlugin({ home: s.home, purge: true, stop });
-    assert.equal(removed.removed, true);
-    assert.equal(lstatSync(s.paths.root).isSymbolicLink(), true);
-    assert.equal(readFileSync(marker, 'utf8'), 'keep');
-    assert.equal(existsSync(s.paths.installed), false);
-    assert.equal(existsSync(s.paths.data), false);
-  } finally {
-    s.clean();
-  }
-});
-
 test('Issue #96 & PR #103: nested data links, home symlinks, dangling/volume-root links, are strictly rejected', async () => {
-  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const linkType = 'dir';
 
   // 1. Nested data link stays strictly off limits on all platforms
   const s1 = sandbox();
   try {
-    if (process.platform === 'win32') relocateGemini(s1);
     const external = join(s1.root, 'external');
     const stateFile = join(external, 'agy-tools', 'marker.json');
     atomicJson(stateFile, { status: 'completed', version: older.version });
@@ -313,7 +248,7 @@ test('migrated top-level directories support installation and rollback across de
   const root = relocateGemini(s);
   const app = join(s.root, 'relocated antigravity');
   mkdirSync(app);
-  symlinkSync(app, join(root, 'antigravity'), process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkSync(app, join(root, 'antigravity'), 'dir');
   const paths = maintenancePaths(s.home);
   assert.equal(paths.appRoot, realpathSync.native(app));
   const nativeRename = fs.renameSync;
@@ -462,7 +397,7 @@ test('cross-version package validation allows future top-level entries and retir
 
     // writePackage rejects symlinks on destination, parent, inner target, and directory-as-file collisions before writing any files
     const external = join(s.root, 'external'), link = join(s.root, 'link'), stage = join(s.root, 'stage'), dirTarget = join(s.root, 'dir-target');
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'dir';
     mkdirSync(external);
     symlinkSync(external, link, linkType);
     assert.throws(() => writePackage(futureBundle, link), /符号链接/);
@@ -512,58 +447,13 @@ test('installPlugin stops a stale sidecar respawned mid-install before re-enabli
   }
 });
 
-test('Windows uninstall deregisters plugin and hooks even when install dir is locked by a process CWD', { skip: process.platform !== 'win32' }, async () => {
-  const s = sandbox();
-  let child;
-  try {
-    await installPlugin({ bundle: original, home: s.home, stop });
-    const hooksPath = join(s.paths.root, 'config', 'hooks.json');
-    atomicJson(hooksPath, { 'agy-tools-telemetry': { cmd: 'x' }, other: { keep: true } });
-    child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
-      cwd: s.paths.installed, windowsHide: true, stdio: 'ignore'
-    });
-    await new Promise((resolveSpawn, rejectSpawn) => { child.once('spawn', resolveSpawn); child.once('error', rejectSpawn); });
-    const result = await uninstallPlugin({ home: s.home, stop });
-    assert.equal(result.unregistered, true);
-    assert.equal(result.removed, false);
-    assert.ok(result.lockedPaths.includes(s.paths.installed));
-    assert.equal(existsSync(join(s.paths.installed, 'plugin.json')), false, 'unlocked files inside locked folder should still be pruned');
-    const config = JSON.parse(readFileSync(s.paths.config, 'utf8'));
-    assert.equal(config.plugins['agy-tools'], undefined);
-    assert.deepEqual(config.plugins.other, { enabled: true });
-    const hooks = JSON.parse(readFileSync(hooksPath, 'utf8'));
-    assert.equal(hooks['agy-tools-telemetry'], undefined);
-    assert.deepEqual(hooks.other, { keep: true });
-  } finally {
-    if (child?.pid) {
-      const exited = new Promise(resolveExit => child.once('exit', resolveExit));
-      child.kill();
-      await exited;
-    }
-    s.clean();
-  }
-});
-
-test('Issue #454 & #461: non-ASCII home supports occupied in-place overwrite install, rollback, and uninstall', async () => {
+test('Issue #454 & #461: non-ASCII home supports overwrite install, rollback, and uninstall', async () => {
   const s = sandbox('agy-中文用户-');
-  let child;
   try {
     await installPlugin({ bundle: older, home: s.home, stop });
-    if (process.platform === 'win32') {
-      child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
-        cwd: join(s.paths.installed, 'sidecars', 'inspector'),
-        windowsHide: true,
-        stdio: 'ignore'
-      });
-      await new Promise((resolveSpawn, rejectSpawn) => {
-        child.once('spawn', resolveSpawn);
-        child.once('error', rejectSpawn);
-      });
-    }
 
     const jobRes = await installPlugin({ bundle: newer, home: s.home, stop });
     assert.equal(jobRes.version, newer.version);
-    if (process.platform === 'win32') assert.equal(jobRes.replacement, 'in-place');
     assert.equal(JSON.parse(readFileSync(join(s.paths.installed, 'plugin.json'), 'utf8')).version, newer.version);
 
     await assert.rejects(
@@ -572,22 +462,11 @@ test('Issue #454 & #461: non-ASCII home supports occupied in-place overwrite ins
     );
     assert.equal(JSON.parse(readFileSync(join(s.paths.installed, 'plugin.json'), 'utf8')).version, newer.version);
 
-    if (child?.pid) {
-      const exited = new Promise(resolveExit => child.once('exit', resolveExit));
-      child.kill();
-      await exited;
-      child = null;
-    }
     const uninstalled = await uninstallPlugin({ home: s.home, stop });
     assert.equal(uninstalled.removed, true);
     assert.equal(existsSync(s.paths.installed), false);
     assert.equal(existsSync(s.paths.data), false);
   } finally {
-    if (child?.pid) {
-      const exited = new Promise(resolveExit => child.once('exit', resolveExit));
-      child.kill();
-      await exited;
-    }
     s.clean();
   }
 });
@@ -618,4 +497,49 @@ test('every default data directory points at plugin_data/agy-tools and no legacy
   for (const name of ['native-host.mjs', 'analytics.mjs', 'quota.mjs', 'launcher.mjs']) {
     assert.ok(files.includes(join(root, 'lib', name)), name);
   }
+});
+
+test('confirmActivation：按客户端状态区分已生效、待就绪、超时与未运行', async () => {
+  const home = '/tmp/agy-home', opts = { home, currentHome: home, version: '3.0.0' };
+  let waited = null;
+  const wait = status => async (dir, version, o) => { waited = { dir, version, o }; return status; };
+
+  assert.deepEqual(await confirmActivation({ ...opts, clientRunning: () => true, wait: wait({ healthy: true }) }), { state: 'active' });
+  assert.equal(waited.dir, join(maintenancePaths(home).data, 'runtime'));
+  assert.equal(waited.version, '3.0.0', '只认新版本的运行记录');
+
+  assert.deepEqual(
+    await confirmActivation({ ...opts, clientRunning: () => true, wait: wait({ healthy: false, compatibilityError: 'Antigravity compatibility: Sy (missing)' }) }),
+    { state: 'pending', reason: 'Antigravity compatibility: Sy (missing)' }
+  );
+  assert.deepEqual(
+    await confirmActivation({ ...opts, clientRunning: () => true, wait: async () => { throw Error('新版本未能正常启动'); } }),
+    { state: 'timeout' }
+  );
+
+  waited = null;
+  assert.deepEqual(await confirmActivation({ ...opts, clientRunning: () => false, wait: wait({ healthy: true }) }), { state: 'not-running' });
+  assert.equal(waited, null, '客户端没在运行时不等待');
+
+  assert.deepEqual(
+    await confirmActivation({ ...opts, currentHome: '/Users/someone', clientRunning: () => { throw Error('不应探测'); } }),
+    { state: 'skipped' },
+    '安装到沙箱目录时不探测真实客户端'
+  );
+});
+
+test('confirmActivation：同版本重装时按 bundleHash 区分新旧进程', async () => {
+  const home = '/tmp/agy-home', base = { home, currentHome: home, version: '3.0.0', bundleHash: 'new', sleep: async () => {} };
+  // 先读到抢先拉起的旧代码进程，随后新进程接管
+  const seq = [{ healthy: true, bundleHash: 'old' }, { healthy: true, bundleHash: 'old' }, { healthy: true, bundleHash: 'new' }];
+  let calls = 0;
+  assert.deepEqual(await confirmActivation({ ...base, clientRunning: () => true, wait: async () => seq[Math.min(calls++, seq.length - 1)] }), { state: 'active' });
+  assert.equal(calls, 3);
+
+  // 一直是旧代码：到时限后明确报告，而不是误报已生效
+  let t = 0;
+  assert.deepEqual(
+    await confirmActivation({ ...base, timeout: 5000, now: () => (t += 1000), clientRunning: () => true, wait: async () => ({ healthy: true, bundleHash: 'old' }) }),
+    { state: 'stale' }
+  );
 });

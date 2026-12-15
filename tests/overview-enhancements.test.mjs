@@ -121,7 +121,8 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     kT: 'select',
     lT: 'select-trigger',
     mT: 'select-menu',
-    nT: 'select-item'
+    nT: 'select-item',
+    ...(hooks.contextOverrides || {})
   });
 
   vm.runInContext(i18nCode, context);
@@ -141,6 +142,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     defaults: currentOpts,
     options: () => currentOpts,
     settingsError: () => '',
+    degraded: () => hooks.degraded ?? [],
     state: () => hooks.state ?? { contextWindow: { maxTokens: 200000 } },
     accounts: () => accountsData,
     account: () => hooks.account ?? null,
@@ -250,6 +252,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     renderPage: () => runRender('page', () => panels.Page()),
     renderQuickPopover: () => runRender('quick', () => panels.QuickPopover()),
     renderStatusCard: props => runRender('status', () => panels.StatusCard(props)),
+    renderSettings: () => runRender('settings', () => panels.Settings()),
     unmountPrefix,
     setOptions: patch => Object.assign(currentOpts, patch),
     collectText,
@@ -902,4 +905,73 @@ test('StatusCard 复制会话 ID 后短暂显示已复制', async () => {
   tree = ui.renderStatusCard({ data: state });
   assert.equal(ui.collectText(ui.find(tree, 'agy-status-copy')).trim(), '已复制');
   ui.dispose();
+});
+
+test('下拉组件匹配失败时 Select 回退为原生 select，选择仍能生效', () => {
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { contextOverrides: { kT: undefined, lT: undefined, mT: undefined, nT: undefined } });
+  const dash = { devices: [], requests: [{ id: 'r1', conversationId: 'c1', timestampMs: Date.now() - 1000, model: 'Gemini 4 Neon (High)', inputTokens: 10, outputTokens: 5, status: 'success' }] };
+  let tree = ui.renderOverview(dash);
+  let range = ui.find(tree, 'agy-range');
+  assert.ok(range, '时间范围筛选仍然渲染');
+  assert.equal(range.type, 'select');
+  const options = ui.findAll(range, n => n.type === 'option').map(n => n.props.value);
+  assert.ok(options.length >= 2);
+  assert.equal(ui.findAll(tree, n => n.type === 'select-menu').length, 0, '不再引用缺失的宿主下拉组件');
+  const next = options.find(v => v !== range.props.value);
+  range.props.onChange({ target: { value: next } });
+  tree = ui.renderOverview(dash);
+  range = ui.find(tree, 'agy-range');
+  assert.equal(range.props.value, next, '原生下拉的选择写回到筛选状态');
+  ui.dispose();
+});
+
+test('设置页在有降级项时提示受影响的功能，没有时不显示', () => {
+  const degraded = [{ key: 'Sy', feature: '提示框' }, { key: 'XP', feature: '设置页' }, { key: 'UP', feature: '设置页' }];
+  const withNotice = createOverviewHarness(null, { language: 'zh-CN' }, { degraded });
+  const notice = withNotice.find(withNotice.renderSettings(), 'agy-degraded-notice');
+  assert.ok(notice);
+  const text = withNotice.collectText(notice);
+  assert.ok(text.includes('提示框、设置页'), '按功能去重后列出');
+  assert.ok(text.includes('其余功能不受影响'));
+  withNotice.dispose();
+
+  const clean = createOverviewHarness(null, { language: 'zh-CN' }, {});
+  assert.equal(clean.find(clean.renderSettings(), 'agy-degraded-notice'), null);
+  clean.dispose();
+});
+
+test('快捷入口角标：上下文 ≥80% 警示、≥95% 告急，与低额度共用提醒', () => {
+  const now = Date.now();
+  const roomyAccount = { groups: [{ displayName: 'Claude/GPT', buckets: [
+    { bucketId: 'five-hour', window: '5h', remainingFraction: 0.8, resetTimeMs: now + 4 * 3600_000 },
+    { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.6, resetTimeMs: now + 3 * 86400_000 }
+  ] }] };
+  const render = (usedPercent, account = roomyAccount) => {
+    const ui = createOverviewHarness(null, { language: 'zh-CN' }, {
+      state: { conversationId: 'c1', modelName: 'M', contextWindow: { usedTokens: usedPercent * 10000, maxTokens: 1000000, usedPercent }, telemetry: {} },
+      account, adapter: {}, conversationId: 'c1'
+    });
+    const tree = ui.renderQuickPopover();
+    const badge = ui.find(tree, 'agy-quick-trigger-badge');
+    const callout = ui.find(tree, 'agy-quick-alert-callout');
+    const result = { tone: badge?.props['data-tone'] ?? null, callout: callout ? ui.collectText(callout) : '', label: ui.find(tree, 'agy-titlebar-quick-trigger').props['aria-label'] };
+    ui.dispose();
+    return result;
+  };
+
+  assert.deepEqual(render(50), { tone: null, callout: '', label: 'agy-tools 快捷概览' }, '占用不高时不提醒');
+  const warn = render(87.4);
+  assert.equal(warn.tone, 'warning');
+  assert.ok(warn.callout.includes('上下文将满：已用 87%'));
+  assert.ok(warn.label.includes('上下文将满'), '读屏文案同步原因');
+  const critical = render(96);
+  assert.equal(critical.tone, 'critical');
+  assert.ok(critical.callout.includes('上下文已满：已用 96%'));
+
+  // 上下文警示 + 额度告急：取更严重的一档，两条原因都列出
+  const both = render(85, { groups: [{ displayName: 'Claude/GPT', buckets: [
+    { bucketId: 'five-hour', window: '5h', remainingFraction: 0.05, resetTimeMs: now + 3600_000 }
+  ] }] });
+  assert.equal(both.tone, 'critical');
+  assert.ok(both.callout.includes('上下文将满') && both.callout.includes('额度告急'));
 });
