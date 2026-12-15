@@ -385,8 +385,8 @@ test('agy-tools sidebar entry and running group mount into sidebar-navigation-it
 
 test('native-bindings resolves 2.34.0 notification hook without type:"add" and stays optional when absent', () => {
   const bindingsSource = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
-  const makeEnv = (toastHook, jcImpl = null) => {
-    const Sy = () => null; Sy.displayName = 'CompactTooltipBaseUi';
+  const makeEnv = (toastHook, jcImpl = null, tipName = 'CompactTooltipBaseUi', extra = {}) => {
+    const Sy = () => null; Sy.displayName = tipName;
     const ctx = vm.createContext({
       React: {},
       createFileRoute: () => opts => opts,
@@ -416,7 +416,8 @@ test('native-bindings resolves 2.34.0 notification hook without type:"add" and s
       Wb: x => { const o = Object.create(null); o.$typeName=x.members+'oneof'; return o; },
       IJ: s => { const x = {}; x._dirtyElements=1; x._dirtyLeaves=1; x._parsed=!0; return JSON.parse(s); },
       LN: s => JSON.stringify({ version:1, singleParagraph: s, type:"root" }),
-      ...(toastHook ? { kn: toastHook } : {})
+      ...(toastHook ? { kn: toastHook } : {}),
+      ...extra
     });
     // Ensure resolveFn contains exact matcher literal checkpointConfig=void 0
     vm.runInContext(`resolveFn = function(checkpointConfig=void 0){ const x=Kc(Proto.CascadeConfigSchema, checkpointConfig); return { lookupCustomModelInfo: x, customModelInfoOverride: 1 }; };`, ctx);
@@ -439,6 +440,16 @@ test('native-bindings resolves 2.34.0 notification hook without type:"add" and s
   const resolved235 = makeEnv(toast234, jc235);
   assert.equal(resolved235.names.JC, 'JC');
   assert.equal(resolved235.bindings.JC, jc235);
+
+  // 2.41.1 把 CompactTooltipBaseUi 更名为 CompactTooltip（props 仍是 id/place/children），两者都要能解析
+  const resolved241 = makeEnv(toast234, jc235, 'CompactTooltip');
+  assert.equal(resolved241.names.Sy, 'Sy');
+  assert.equal(resolved241.bindings.Sy.displayName, 'CompactTooltip');
+  // 新旧名并存时优先旧的 BaseUi 实现，避免两个候选导致不唯一
+  const legacyTip = () => null; legacyTip.displayName = 'CompactTooltip';
+  const resolvedBoth = makeEnv(toast234, jc235, 'CompactTooltipBaseUi', { legacyTip });
+  assert.equal(resolvedBoth.names.Sy, 'Sy');
+  assert.equal(resolvedBoth.bindings.Sy.displayName, 'CompactTooltipBaseUi');
 
   // Optional native c4 markdown renderer binding (resolves when present, stays undefined cleanly when absent)
   assert.equal(resolved235.bindings.markdown, undefined);
