@@ -249,6 +249,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     renderEventTable: (dashboard, errors = false, initialFilter = null) => runRender(errors ? 'errors' : 'requests', () => panels.EventTable({ dashboard, errors, initialFilter })),
     renderPage: () => runRender('page', () => panels.Page()),
     renderQuickPopover: () => runRender('quick', () => panels.QuickPopover()),
+    renderStatusCard: props => runRender('status', () => panels.StatusCard(props)),
     unmountPrefix,
     setOptions: patch => Object.assign(currentOpts, patch),
     collectText,
@@ -804,4 +805,101 @@ test('ProjectUsage calls useState hooks before checking D.summarizeProjects avai
   renderTree(panels.Overview({ dashboard: dash }));
 
   assert.deepEqual(hookCounts, [3, 3]);
+});
+
+test('StatusCard 汇总会话、上下文、速度与两档额度，进度条均表示剩余', () => {
+  const now = Date.now();
+  const state = {
+    conversationId: '01a25e42-ed09-7b72-8e5e-e91ade6d0df5',
+    contextWindow: { usedTokens: 191000, maxTokens: 1000000, usedPercent: 19.1 },
+    telemetry: { latestTps: 5.9, tps: 4.2, cacheHitPercent: 98 }
+  };
+  const weeklyReset = now + 3 * 86400_000;
+  const account = { groups: [
+    { displayName: 'Claude/GPT', buckets: [
+      { bucketId: 'five-hour', window: '5h', remainingFraction: 0.01, resetTimeMs: now + (296 * 60 + 30) * 1000 },
+      { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.654, resetTimeMs: weeklyReset }
+    ] },
+    { displayName: 'Gemini', buckets: [
+      { bucketId: 'five-hour', window: '5h', remainingFraction: 0.5, resetTimeMs: now + 3 * 3600_000 },
+      { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.2, resetTimeMs: weeklyReset }
+    ] }
+  ] };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, account, adapter: {} });
+  const details = { type: 'context-details', props: {}, children: [] };
+  const tree = ui.renderStatusCard({ data: state, details, detailsLabel: '上下文详情', close: { type: 'close', props: { 'data-testid': 'agy-status-close' }, children: ['关闭'] } });
+
+  const card = ui.find(tree, 'agy-status-card');
+  assert.ok(card);
+  assert.ok(ui.collectText(card).startsWith('状态'));
+  assert.ok(ui.find(tree, 'agy-status-close'), '关闭按钮由调用方注入');
+
+  const session = ui.collectText(ui.find(tree, 'agy-status-session'));
+  assert.ok(session.includes('会话'));
+  assert.ok(session.includes('01a25e42-ed09-7b72-8e5e-e91ade6d0df5'));
+  assert.ok(ui.find(tree, 'agy-status-copy'));
+
+  const ctxRow = ui.find(tree, 'agy-status-context');
+  const ctxText = ui.collectText(ctxRow);
+  assert.ok(ctxText.includes('剩余 80.9%'), '上下文显示剩余而非已用');
+  assert.ok(ctxText.includes('已用 191K / 1M'));
+  const fillOf = row => ui.findAll(row, n => n.props?.className === 'agy-status-fill')[0]?.props.style.width;
+  assert.equal(fillOf(ctxRow), '80.9%');
+  assert.equal(ctxRow.props['data-tone'], undefined);
+
+  const speed = ui.collectText(ui.find(tree, 'agy-status-speed'));
+  assert.ok(speed.includes('5.9 tok/s'));
+  assert.ok(speed.includes('均值 4.2'));
+  assert.ok(speed.includes('缓存 98%'));
+  assert.equal(fillOf(ui.find(tree, 'agy-status-speed')), undefined, '速度行没有进度条');
+
+  const five = ui.find(tree, 'agy-status-5h');
+  assert.ok(ui.collectText(five).includes('剩余 1%'), '同档取剩余最少的桶');
+  assert.ok(ui.collectText(five).includes('4h 57m 后重置'));
+  assert.equal(fillOf(five), '1%');
+  assert.equal(five.props['data-tone'], 'critical');
+
+  const weekly = ui.find(tree, 'agy-status-weekly');
+  const d = new Date(weeklyReset);
+  const pad = v => String(v).padStart(2, '0');
+  assert.ok(ui.collectText(weekly).includes('剩余 20%'));
+  assert.ok(ui.collectText(weekly).includes(`${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())} 重置`));
+  assert.equal(weekly.props['data-tone'], 'warning');
+
+  const detailsWrap = ui.find(tree, 'agy-status-details');
+  const disclosure = ui.findAll(detailsWrap, n => n.type === 'disclosure')[0];
+  assert.equal(disclosure.props.trigger, '上下文详情');
+  assert.equal(disclosure.props.defaultExpanded, false, '详细内容默认收起');
+  assert.ok(ui.findAll(disclosure, n => n.type === 'context-details').length === 1, '原有详细内容保留在折叠区');
+  ui.dispose();
+});
+
+test('StatusCard 优先读取最新状态，并处理无额度数据与超出窗口', () => {
+  const stale = { conversationId: 'c1', contextWindow: { usedTokens: 10, maxTokens: 100, usedPercent: 10 }, telemetry: { latestTps: 1 } };
+  const fresh = { conversationId: 'c1', contextWindow: { usedTokens: 120, maxTokens: 100, reportedMaxTokens: 100 }, telemetry: { latestTps: 88 } };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state: fresh, account: null, adapter: {} });
+  const tree = ui.renderStatusCard({ data: stale, getData: () => fresh });
+
+  assert.ok(ui.collectText(ui.find(tree, 'agy-status-speed')).includes('88 tok/s'), 'getData 返回的新状态优先于过期的 props');
+  const ctx = ui.find(tree, 'agy-status-context');
+  assert.ok(ui.collectText(ctx).includes('已超出窗口'));
+  assert.equal(ctx.props['data-tone'], 'critical');
+  for (const id of ['agy-status-5h', 'agy-status-weekly']) {
+    const row = ui.find(tree, id);
+    assert.ok(ui.collectText(row).includes('暂无数据'));
+    assert.equal(row.props['data-tone'], undefined, '无数据不应误报警示');
+  }
+  assert.equal(ui.find(tree, 'agy-status-details'), null, '未传详细内容时不渲染折叠区');
+  ui.dispose();
+});
+
+test('StatusCard 复制会话 ID 后短暂显示已复制', async () => {
+  const state = { conversationId: 'conv-xyz', contextWindow: {}, telemetry: {} };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, adapter: {} });
+  let tree = ui.renderStatusCard({ data: state });
+  ui.find(tree, 'agy-status-copy').props.onClick();
+  await new Promise(r => setTimeout(r, 0));
+  tree = ui.renderStatusCard({ data: state });
+  assert.equal(ui.collectText(ui.find(tree, 'agy-status-copy')).trim(), '已复制');
+  ui.dispose();
 });
