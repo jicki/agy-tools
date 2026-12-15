@@ -18,7 +18,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 
 后续追加：
 
-5. 侧栏运行态监控与两种流光（侧栏运行中扫光、工作时输入框流光），固定 sweep 样式与 gemini 三色，见 4.5。
+5. 侧栏运行态监控与两种流光（侧栏运行中动效、工作时输入框流光），侧栏动效与配色可选，见 4.5。
 6. 主题预设（跟随客户端 / 暖纸 / 莫兰迪 / 午夜 / 森林），作用于整个客户端界面，见 4.6。
 
 ## 2. 范围
@@ -109,7 +109,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 三处呈现，共用同一份状态：
 
-1. **输入框内联指标**：在 `[data-testid="model-selector-trigger"]` 同级后端插入两个 chip —— 上下文占用百分比（形如 `51.9%`）与实时速度（形如 `28.7 tok/s`）。默认开启，可单独关闭。点击任一 chip 弹出同一张「状态」卡片（会话 ID、上下文剩余/已用、速度、5 小时与每周额度及重置时间，进度条统一表示剩余），原上下文分项与会话统计收在卡片底部折叠区，默认收起。
+1. **输入框内联指标**：在 `[data-testid="model-selector-trigger"]` 同级后端插入两个 chip —— 上下文占用百分比（形如 `51.9%`）与实时速度（形如 `28.7 tok/s`）。默认开启，可单独关闭。点击任一 chip 弹出同一张「状态」卡片（会话 ID、上下文剩余/已用、速度、5 小时与每周额度及重置时间，进度条统一表示剩余），原上下文分项与会话统计收在卡片底部折叠区，默认收起。上下文一行附「约还能聊 N 轮」：取最后一次压缩之后最近 5 轮的每轮 `contextTokens` 增量中位数估算，少于 2 个增量或窗口上限未知时不显示。卡片头部「复制摘要」输出 Markdown。
 2. **快捷概览卡片**（截图 #1）：模型名 + tok/s + 子智能体计数 + 三条进度条（上下文 / 5 小时 / 周额度），每条含百分比、绝对量与重置倒计时；上下文条按占用比例着色，5 小时与周额度超过阈值转为琥珀色。默认开启。
 3. **右侧概览「当前额度」行**：沿用上游 `OverviewQuota`，显示 5 小时与周额度百分比与重置时间。
 4. **本地用量页**：保留 `panels.Page` 的精简版，路由由 `/powertools` 改为 `/agy-tools`，左栏入口改名。页面只含两块——「用量」与「设置」。用量区展示今日 / 本周的请求数、输入与输出 token、缓存命中率、5 小时与周额度；**不含费用、单价、事件表与模型健康度**。设置区即第 5 节的 15 个键，分「外观」与「统计」两组。
@@ -137,11 +137,13 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 ### 4.5 运行态监控与动效
 
 - `lib/native-sidebar-monitor.js`（精简重写）每 1000ms 读一次 `adapter.runningConversations()`，按 `data-cascade-id` 给侧栏行加 `data-agy-sb-running`；`status` 为 `waiting` 或 `waitingSteps` 非空时加 `data-agy-sb-tone="waiting"`。未读态来自 `adapter.unreadConversations(activeId, focused)`，只显示 6px 圆点，不显示数字。
-- 侧栏流光固定为上游的 `sweep` 样式与 gemini 三色（`#4285F4 → #9B72CB → #D96570`），运行行内插入 `.agy-sb-beam`，CSS `::before` + `linear-gradient` + `@keyframes` 做底部扫光。`prefers-reduced-motion: reduce` 下不创建动画节点，只保留静态边框。
+- 侧栏动效：运行行插入 `.agy-sb-beam`，行上写 `data-agy-sb-style`（`sweep` 底部扫光 / `glow` 内发光脉冲）与 `data-agy-sb-palette`（`gemini`：`#4285F4 → #9B72CB → #D96570`；`aurora`：`#22D3EE → #A78BFA → #F472B6`），颜色经 CSS 变量注入。待确认统一为琥珀色外光晕脉冲。`prefers-reduced-motion: reduce` 下不创建动画节点，只保留静态边框。
+- 状态标签 `.agy-sb-pill`（运行中 / 待确认）追加在标题 `.truncate` 所在的弹性容器末尾；找不到该容器时不插入，避免压住行尾时间与悬停按钮。
+- 设置页预览卡复用同一份 `data-agy-sb-*` 样式，显示实时活跃任务数；点击前两张示例卡切换动效。
 - 宿主自带 spinner 由 `html[data-agy-sb-hide-spinner]` 下的 `.animate-spin` 规则隐藏；该属性随控制器创建而常开，`dispose()` 时移除。
 - `lib/native-composer-beam.js` 在 `.surface-composer-card` 内插入 WebGL 画布，沿卡片 `border-radius` 画一条旋转光带；仅当当前会话在运行时启动 RAF，`document.hidden` 或窗口失焦时暂停。WebGL 不可用、着色器失败或上下文丢失时退化为 CSS 渐变边框动画。
-- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启），位于「外观」组。
-- **不做**：3D 任务进度粒子球、流光配色/速度/粗细调节面板、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数。
+- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启）；侧栏另有 `sidebarBeamStyle`、`sidebarBeamPalette`、`sidebarStatusPill`。
+- **不做**：3D 任务进度粒子球、流光速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、后台会话系统通知（宿主 `WebNotificationService` 已覆盖完成与待确认两类事件）。
 
 ### 4.6 主题预设
 
@@ -174,6 +176,9 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 | `responseBranch` | `true` | 会话分支入口 |
 | `localizeHostUi` | `true` | 只读，不在设置页暴露 |
 | `sidebarBeam` | `true` | 侧栏运行中流光与未读圆点 |
+| `sidebarBeamStyle` | `'sweep'` | 运行中动效：`sweep` / `glow` |
+| `sidebarBeamPalette` | `'gemini'` | 运行中配色：`gemini` / `aurora` |
+| `sidebarStatusPill` | `true` | 运行中 / 待确认标签 |
 | `composerBeam` | `true` | 工作时输入框流光 |
 
 设置页只保留上述可编辑项，分为「外观」与「统计」两组；删除其余五组与跨组搜索、导入导出、恢复默认分组等外围。
@@ -187,10 +192,10 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 ## 7. 兼容性与风险
 
-- **版本门禁**：已验证 Antigravity 2.33–2.41；版本越界时停用界面注入（版本号不可解析时放行），判定在函数指纹解析之前，停用状态不会被巡检当作故障反复重注入；保留数据层，并在状态中给出原因；`AGY_TOOLS_FORCE_UI=1` 可临时放行。
+- **版本门禁（软门禁）**：已验证 Antigravity 2.33–2.41。越界时照常解析指纹：核心组件齐全就按兼容模式运行，经 `__agyClientWarning`、`/health.clientWarning` 与设置页提示「未验证」；核心组件缺失时挂停用占位（`supported:false`），原因合并为「版本未验证 + 缺失组件」，巡检不会反复重注入。版本号不可解析时视为已验证。`AGY_TOOLS_FORCE_UI=1` 视为已验证，失败时保留原始兼容性错误。
 - **语义插入点**：会话行、输入框、输入框锚点、概览容器、标题栏按候选列表解析（testid 优先，结构与可访问性特征兜底），校验不通过则继续尝试下一候选。
 - **分级降级**：函数指纹分为核心（HC、IC、JC、Uy、dq）与可降级两类。核心缺失整体停用；可降级组件缺失或匹配不唯一时，改用简易替代件，并记录到 `__agyNativeDegraded` 与 sidecar `/health`，设置页顶部提示受影响的功能。
-- **热更新**：覆盖安装时，运行中的 Antigravity 会用新代码重启 sidecar 并重新注入；`install.mjs` 通过 `confirmActivation` 等待新版本健康后再提示「已生效」，沙箱安装（`--home`）跳过确认。
+- **热更新**：覆盖安装时，运行中的 Antigravity 会用新代码重启 sidecar 并重新注入；`install.mjs` 通过 `confirmActivation` 等待新版本健康并比对 bundleHash 后再提示「已生效」，未生效时自动运行兼容体检；沙箱安装（`--home`）跳过确认。
 - **兼容体检**：`scripts/compat-check.mjs` 汇总门禁、运行状态、页面锚点与 main.js 静态指纹，缺失时给出相近标识符作为改名线索；开发自用，不随插件安装。
 
 

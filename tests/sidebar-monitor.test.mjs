@@ -199,3 +199,71 @@ test('dispose 清除属性、节点、样式表、定时器与根属性', () => 
   assert.equal(doc.documentElement.getAttribute('data-agy-sb-hide-spinner'), null);
   assert.deepEqual(timers.cleared, [1]);
 });
+
+// 带标题容器的行：标签应挂在标题所在的容器末尾
+function titledRow(id) {
+  const el = row(id);
+  const host = element('div');
+  const title = element('span');
+  title.className = 'truncate';
+  title.parentElement = host;
+  host.append(title);
+  el.append(host);
+  const base = el.querySelector;
+  el.querySelector = selector => (selector === '.truncate' ? title : base(selector));
+  return { el, host };
+}
+
+test('动效与配色写到行属性上，非法值回落默认', () => {
+  const r = row('c1');
+  const adapter = { runningConversations: () => [{ id: 'c1', status: 'running' }], unreadConversations: () => [] };
+  const settings = { enabled: true, sidebarBeam: true, sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora' };
+  const { monitor } = load(makeDoc([r]), adapter, { settings });
+  assert.equal(r.getAttribute('data-agy-sb-style'), 'glow');
+  assert.equal(r.getAttribute('data-agy-sb-palette'), 'aurora');
+  Object.assign(settings, { sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon' });
+  monitor.sync();
+  assert.equal(r.getAttribute('data-agy-sb-style'), 'sweep');
+  assert.equal(r.getAttribute('data-agy-sb-palette'), 'gemini');
+  monitor.dispose();
+  assert.equal(r.getAttribute('data-agy-sb-style'), null, 'dispose 清掉样式属性');
+});
+
+test('状态标签：运行中/待确认随状态切换，关闭开关或结束运行后移除', () => {
+  const { el, host } = titledRow('c1');
+  let status = 'running';
+  const adapter = { runningConversations: () => status ? [{ id: 'c1', status }] : [], unreadConversations: () => [] };
+  const settings = { enabled: true, sidebarBeam: true };
+  const { monitor } = load(makeDoc([el]), adapter, { settings });
+  const pill = () => host.children.find(c => c.className === 'agy-sb-pill') || null;
+  assert.equal(pill()?.textContent, '运行中');
+  assert.equal(pill().getAttribute('data-tone'), 'running');
+  assert.equal(host.children.at(-1), pill(), '标签在标题之后');
+
+  status = 'waiting';
+  monitor.sync();
+  assert.equal(pill().textContent, '待确认');
+  assert.equal(pill().getAttribute('data-tone'), 'waiting');
+  assert.equal(host.children.filter(c => c.className === 'agy-sb-pill').length, 1, '不重复插入');
+
+  settings.sidebarStatusPill = false;
+  monitor.sync();
+  assert.equal(pill(), null);
+  assert.equal(el.getAttribute('data-agy-sb-running'), 'true', '关闭标签不影响动效');
+
+  settings.sidebarStatusPill = true;
+  monitor.sync();
+  assert.equal(pill()?.textContent, '待确认');
+  status = '';
+  monitor.sync();
+  assert.equal(pill(), null);
+  monitor.dispose();
+});
+
+test('找不到标题容器时不插标签，避免压住行尾按钮', () => {
+  const r = row('c1');
+  const adapter = { runningConversations: () => [{ id: 'c1', status: 'running' }], unreadConversations: () => [] };
+  const { monitor } = load(makeDoc([r]), adapter);
+  assert.equal(r.children.some(c => c.className === 'agy-sb-pill'), false);
+  monitor.dispose();
+});

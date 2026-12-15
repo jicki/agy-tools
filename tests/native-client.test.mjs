@@ -171,26 +171,14 @@ test('forked conversations automatically receive an incremented (N) title annota
   assert.deepEqual(JSON.parse(JSON.stringify(annotationCalls[0])), [['forked-2'], { schema: 'ann-schema', title: '优化 README 文件指南 (2)' }, true]);
 });
 
-test('nextBranchTitle localizes fallback title when source conversation has no title', () => {
+test('nextBranchTitle：源会话没有标题时固定用中文默认标题，与宿主语言无关', () => {
   const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
-  const ctxEn = vm.createContext({ document: { querySelector: () => null } });
-  vm.runInContext(source, ctxEn);
-  assert.equal(ctxEn.__agyNativeAdapter.nextBranchTitle('', []), 'Fork conversation (1)');
-
-  const ctxFr = vm.createContext({
-    document: { querySelector: () => null },
-    __agyLocalization: { language: 'fr' },
-    __agyI18n: { uiText: (_zh, en, lang) => (lang === 'fr' && en === 'Fork conversation' ? 'Créer une branche' : en) }
-  });
-  vm.runInContext(source, ctxFr);
-  assert.equal(ctxFr.__agyNativeAdapter.nextBranchTitle('', []), 'Créer une branche (1)');
-
-  const ctxZh = vm.createContext({
-    document: { querySelector: () => null },
-    __agyLocalization: { language: 'zh-CN' }
-  });
-  vm.runInContext(source, ctxZh);
-  assert.equal(ctxZh.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
+  for (const localization of [undefined, { language: 'en' }, { language: 'zh-CN' }]) {
+    const ctx = vm.createContext({ document: { querySelector: () => null }, ...(localization ? { __agyLocalization: localization } : {}) });
+    vm.runInContext(source, ctx);
+    assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)', JSON.stringify(localization));
+    assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', ['分支会话 (1)']), '分支会话 (2)');
+  }
 });
 
 test('runningConversations rolls up Side Question trajectories, mounted side-question composers, and running children even when main conversation has terminal reason (Issue #150)', () => {
@@ -828,10 +816,7 @@ test('Issue #470: defaultBranchTitle follows agy-tools language when localizeHos
   // Even though __agyLocalization.language is 'en' (localizeHostUi: false), Powertools UI strings use zh-CN
   assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
 
-  // Live language switches update branch titles while __agyLocalization stays 'en'
+  // 插件只有简体中文：设置里残留的旧 language 值不再影响分支标题
   liveSettings.language = 'zh-TW';
-  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支會話 (1)');
-
-  liveSettings.language = 'fr';
-  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), 'Créer une branche (1)');
+  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
 });

@@ -8,10 +8,11 @@ const FORBIDDEN_DOTS = /[\u00b7\u2022\u2027\u30fb]/;
 const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const compatCode=readFileSync(new URL('../lib/native-compat.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
+const sidebarCode=readFileSync(new URL('../lib/native-sidebar-monitor.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const themesCode = readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 
 function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -143,6 +144,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     options: () => currentOpts,
     settingsError: () => '',
     degraded: () => hooks.degraded ?? [],
+    clientWarning: () => hooks.clientWarning ?? '',
     state: () => hooks.state ?? { contextWindow: { maxTokens: 200000 } },
     accounts: () => accountsData,
     account: () => hooks.account ?? null,
@@ -719,7 +721,7 @@ test('Issue #275 Item 4: multi-account weekly source note', () => {
 });
 
 test('ProjectUsage calls useState hooks before checking D.summarizeProjects availability', () => {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -937,7 +939,13 @@ test('设置页在有降级项时提示受影响的功能，没有时不显示',
 
   const clean = createOverviewHarness(null, { language: 'zh-CN' }, {});
   assert.equal(clean.find(clean.renderSettings(), 'agy-degraded-notice'), null);
+  assert.equal(clean.find(clean.renderSettings(), 'agy-client-warning'), null, '已验证版本不提示');
   clean.dispose();
+
+  const unverified = createOverviewHarness(null, { language: 'zh-CN' }, { clientWarning: '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.41.99），按兼容模式运行' });
+  const warn = unverified.collectText(unverified.find(unverified.renderSettings(), 'agy-client-warning'));
+  assert.ok(warn.includes('2.99.0 未经验证') && warn.includes('compat-check'));
+  unverified.dispose();
 });
 
 test('快捷入口角标：上下文 ≥80% 警示、≥95% 告急，与低额度共用提醒', () => {
@@ -974,4 +982,88 @@ test('快捷入口角标：上下文 ≥80% 警示、≥95% 告急，与低额�
   ] }] });
   assert.equal(both.tone, 'critical');
   assert.ok(both.callout.includes('上下文将满') && both.callout.includes('额度告急'));
+});
+
+test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡切换动效，配色与标签可调', () => {
+  const changes = [];
+  const ui = createOverviewHarness(null, { language: 'zh-CN', sidebarBeam: true, sidebarBeamStyle: 'sweep', sidebarBeamPalette: 'aurora', sidebarStatusPill: true }, {
+    adapter: { runningConversations: () => [{ id: 'a' }, { id: 'b' }, { id: 'c', status: 'waiting' }] },
+    onChange: patch => changes.push(JSON.parse(JSON.stringify(patch)))
+  });
+  const tree = ui.renderSettings();
+  const preview = ui.find(tree, 'agy-sb-preview');
+  assert.ok(preview);
+  const text = ui.collectText(preview);
+  assert.ok(text.includes('进行中的会话'));
+  assert.equal(ui.collectText(ui.find(tree, 'agy-sb-active-count')), '3 个活跃任务');
+  assert.ok(text.includes('底部扫光 / 极光') && text.includes('内发光脉冲 / 极光') && text.includes('外光晕脉冲 / 等待确认态'));
+  assert.ok(text.includes('运行中') && text.includes('待确认'));
+
+  const sweep = ui.find(tree, 'agy-sb-style-sweep'), glow = ui.find(tree, 'agy-sb-style-glow');
+  assert.equal(sweep.props['aria-pressed'], true);
+  assert.equal(glow.props['aria-pressed'], false);
+  sweep.props.onClick();
+  assert.deepEqual(changes, [], '点当前样式不重复写入');
+  glow.props.onClick();
+  assert.deepEqual(changes, [{ sidebarBeamStyle: 'glow' }]);
+
+  const palette = ui.find(tree, 'agy-sb-palette-select');
+  assert.equal(palette.props.value, 'aurora');
+  palette.props.onChange({ target: { value: 'gemini' } });
+  assert.deepEqual(changes.at(-1), { sidebarBeamPalette: 'gemini' });
+  assert.ok(ui.find(tree, 'agy-setting-row-sidebarStatusPill'));
+  ui.dispose();
+
+  const off = createOverviewHarness(null, { language: 'zh-CN', sidebarBeam: false }, {});
+  const offTree = off.renderSettings();
+  assert.equal(off.find(offTree, 'agy-sb-preview'), null, '关闭流光时不显示预览与子选项');
+  assert.equal(off.find(offTree, 'agy-sb-palette-select'), null);
+  off.dispose();
+});
+
+test('StatusCard 估算还能聊几轮：取最后一次压缩后的每轮增量中位数，样本不足不估算', () => {
+  const turn = (contextTokens, extra = {}) => ({ contextTokens, ...extra });
+  const render = (turns, contextWindow = { usedTokens: 400000, maxTokens: 500000, usedPercent: 80 }) => {
+    const state = { conversationId: 'c1', contextWindow, telemetry: {}, turns };
+    const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, adapter: {} });
+    const tree = ui.renderStatusCard({ data: state });
+    const node = ui.find(tree, 'agy-status-turns-left');
+    const out = node ? { text: ui.collectText(node), tip: node.props['data-pt-tip'] } : null;
+    ui.dispose();
+    return out;
+  };
+  // 增量 30K、20K、200K（离群）、25K → 中位数 27.5K；剩余 100K → 3 轮
+  const steady = render([turn(100000), turn(130000), turn(150000), turn(350000), turn(375000)]);
+  assert.equal(steady.text, '约还能聊 3 轮');
+  assert.match(steady.tip, /按最近 4 轮每轮增长的中位数 /);
+  // 压缩前的历史不参与：压缩后只有 1 个增量 → 不估算
+  assert.equal(render([turn(100000), turn(300000), turn(450000), turn(80000, { isCompactionTurn: true }), turn(90000), turn(120000)]), null);
+  // 剩余不足一轮
+  assert.equal(render([turn(400000), turn(440000), turn(480000)], { usedTokens: 495000, maxTokens: 500000, usedPercent: 99 }).text, '即将触发压缩');
+  // 窗口上限未知不估算
+  assert.equal(render([turn(1), turn(2), turn(3)], { usedTokens: 3, maxTokens: null, usedPercent: null }), null);
+});
+
+test('StatusCard 复制摘要：输出 Markdown，含会话、上下文、速度与额度', async () => {
+  const writes = [];
+  const state = { conversationId: 'conv-xyz', contextWindow: { usedTokens: 250000, maxTokens: 500000, usedPercent: 50 }, telemetry: { latestTps: 88.2, tps: 120.5, cacheHitPercent: 93.1 }, turns: [] };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, {
+    state, adapter: {},
+    contextOverrides: { navigator: { clipboard: { writeText: async value => { writes.push(value); } } } }
+  });
+  let tree = ui.renderStatusCard({ data: state });
+  ui.find(tree, 'agy-status-copy-summary').props.onClick();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(writes.length, 1);
+  const lines = writes[0].split('\n');
+  assert.equal(lines[0], '**agy-tools 状态**');
+  assert.equal(lines[1], '- 会话：`conv-xyz`');
+  assert.match(lines[2], /^- 上下文：剩余 50%（已用 .+ \/ .+）$/);
+  assert.equal(lines[3], '- 速度：88.2 tok/s（均值 120.5 · 缓存 93.1%）');
+  assert.equal(lines[4], '- 5 小时：暂无数据');
+  assert.equal(lines[5], '- 每周：暂无数据');
+  tree = ui.renderStatusCard({ data: state });
+  assert.equal(ui.collectText(ui.find(tree, 'agy-status-copy-summary')).trim(), '已复制');
+  assert.equal(ui.collectText(ui.find(tree, 'agy-status-copy')).trim(), '复制', '两个复制按钮的反馈互不影响');
+  ui.dispose();
 });

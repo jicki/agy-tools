@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { createSettingsStore, DEFAULT_SETTINGS, normalizeSettings, resolveHostUiLanguage } from '../lib/settings.mjs';
 import * as settingsModule from '../lib/settings.mjs';
 
-const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'composerBeam'];
-const NON_BOOLEAN_KEYS = ['fontSize', 'theme'];
+const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'sidebarBeamStyle', 'sidebarBeamPalette', 'sidebarStatusPill', 'composerBeam'];
+const NON_BOOLEAN_KEYS = ['fontSize', 'theme', 'sidebarBeamStyle', 'sidebarBeamPalette'];
 
 function withStore(t, prefix = 'agy-settings-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -15,7 +15,7 @@ function withStore(t, prefix = 'agy-settings-') {
   return { directory, file: join(directory, 'settings.json'), store: createSettingsStore(directory) };
 }
 
-test('DEFAULT_SETTINGS has exactly the fifteen retained keys with their defaults', () => {
+test('DEFAULT_SETTINGS has exactly the eighteen retained keys with their defaults', () => {
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...RETAINED_KEYS].sort());
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     enabled: true,
@@ -32,6 +32,9 @@ test('DEFAULT_SETTINGS has exactly the fifteen retained keys with their defaults
     responseBranch: true,
     localizeHostUi: true,
     sidebarBeam: true,
+    sidebarBeamStyle: 'sweep',
+    sidebarBeamPalette: 'gemini',
+    sidebarStatusPill: true,
     composerBeam: true
   });
   assert.equal(Object.isFrozen(DEFAULT_SETTINGS), true);
@@ -159,4 +162,19 @@ test('localizeHostUi toggle persists and reset restores it', t => {
   assert.equal(createSettingsStore(directory).get().localizeHostUi, false);
   assert.equal(resolveHostUiLanguage(store.get()), 'en');
   assert.equal(store.reset().localizeHostUi, true);
+});
+
+test('侧栏动效与配色只接受内置取值，非法值回落默认', t => {
+  const { file, store } = withStore(t, 'agy-sb-style-');
+  for (const style of ['sweep', 'glow']) assert.equal(store.set({ sidebarBeamStyle: style }).sidebarBeamStyle, style);
+  for (const palette of ['gemini', 'aurora']) assert.equal(store.set({ sidebarBeamPalette: palette }).sidebarBeamPalette, palette);
+  assert.equal(store.set({ sidebarStatusPill: false }).sidebarStatusPill, false);
+  for (const bad of ['', 'halo', 'Glow', true, 1, null]) {
+    assert.throws(() => store.set({ sidebarBeamStyle: bad }), /设置选项无效/, JSON.stringify(bad));
+    assert.throws(() => store.set({ sidebarBeamPalette: bad }), /设置选项无效/, JSON.stringify(bad));
+  }
+  assert.throws(() => store.set({ sidebarStatusPill: 'yes' }), /设置选项无效/);
+  writeFileSync(file, JSON.stringify({ sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon' }));
+  assert.equal(store.get().sidebarBeamStyle, 'sweep');
+  assert.equal(store.get().sidebarBeamPalette, 'gemini');
 });

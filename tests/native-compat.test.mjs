@@ -41,3 +41,9 @@ test('应急放行开关只认 1', () => {
   assert.equal(isGateBypassed({ AGY_TOOLS_FORCE_UI: '0' }), false);
   assert.equal(isGateBypassed({}), false);
 });
+
+test('unsupportedReason 合并核心组件缺失原因，unverifiedWarning 说明兼容模式', async () => {
+  const { unverifiedWarning } = await import('../lib/native-compat.js');
+  assert.equal(unsupportedReason('2.42.0', 'Antigravity compatibility: HC (missing)'), '当前客户端 2.42.0 不在已验证范围 2.33.0–2.41.99，且核心组件缺失：HC (missing)，界面增强已停用');
+  assert.equal(unverifiedWarning('2.42.0'), '当前客户端 2.42.0 未经验证（已验证 2.33.0–2.41.99），按兼容模式运行');
+});

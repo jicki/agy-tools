@@ -75,6 +75,7 @@ if (isDirectRun) {
         healthy: health.healthy,
         compatibilityError: health.compatibilityError || '',
         clientVersion: health.clientVersion || '',
+        clientWarning: health.clientWarning || '',
         connected: Boolean(health.connected),
         enabled: current.enabled !== false,
         language: 'zh-CN',

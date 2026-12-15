@@ -136,7 +136,7 @@ export async function runCheck({ home = homedir(), file, bindingsSource = readFi
     source: file ? 'file' : 'live',
     clientVersion,
     gate: clientVersion ? { range: `${SUPPORTED_CLIENT_MIN} – ${SUPPORTED_CLIENT_MAX}`, supported: isClientSupported(clientVersion) } : null,
-    health: health ? { version: health.version, healthy: health.healthy, compatibilityError: health.compatibilityError || '', degraded: [...new Set((health.windows || []).flatMap(w => (w.degraded || []).map(d => d.feature)))] } : null,
+    health: health ? { version: health.version, healthy: health.healthy, compatibilityError: health.compatibilityError || '', clientWarning: health.clientWarning || '', degraded: [...new Set((health.windows || []).flatMap(w => (w.degraded || []).map(d => d.feature)))] } : null,
     page: page ? (page.error ? { error: page.error } : { anchorsMissing: page.status?.anchors || [], error: page.status?.error || '' }) : null,
     bundle: main ? { size: main.length, fingerprints } : null
   };
@@ -144,14 +144,15 @@ export async function runCheck({ home = homedir(), file, bindingsSource = readFi
   return report;
 }
 
-function print(report) {
+export function printReport(report) {
   const line = (label, value) => console.log(`${label.padEnd(8, '　')}${value}`);
   console.log('agy-tools 兼容性体检\n');
   line('客户端', report.clientVersion || '未知');
-  if (report.gate) line('版本门禁', `${report.gate.supported ? '在' : '不在'}已验证范围 ${report.gate.range} 内`);
+  if (report.gate) line('版本门禁', report.gate.supported ? `在已验证范围 ${report.gate.range} 内` : `不在已验证范围 ${report.gate.range} 内（软门禁：核心组件齐全即按兼容模式运行）`);
   if (report.health) {
     line('插件', `${report.health.version} ${report.health.healthy ? '运行正常' : '未就绪'}`);
     if (report.health.compatibilityError) line('兼容错误', report.health.compatibilityError);
+    if (report.health.clientWarning) line('提示', report.health.clientWarning);
     if (report.health.degraded.length) line('已降级', report.health.degraded.join('、'));
   } else if (report.source === 'live') line('插件', '未读到运行状态（sidecar 未运行？）');
   if (report.page?.error) line('页面', report.page.error);
@@ -175,7 +176,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   try {
     const report = await runCheck({ file: fileIndex >= 0 ? args[fileIndex + 1] : undefined });
     if (args.includes('--json')) console.log(JSON.stringify(report, null, 2));
-    else print(report);
+    else printReport(report);
     process.exitCode = report.ok ? 0 : 1;
   } catch (error) {
     console.error('体检失败：' + error.message);

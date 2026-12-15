@@ -32,22 +32,42 @@ function bootIn(version) {
   return { ctx, warnings };
 }
 
-test('越界版本在指纹解析之前停用，只上报门禁原因', () => {
+test('软门禁：越界版本照常解析，核心组件缺失时挂停用占位并说明两层原因', () => {
   const { ctx, warnings } = bootIn('2.99.0');
-  assert.equal(ctx.__agyPowertools?.supported, false);
+  assert.equal(ctx.__agyPowertools?.supported, false, '停用占位使巡检不再反复重注入');
   assert.equal(ctx.__agyPowertools.status.healthy, false);
-  assert.match(ctx.__agyPowertools.status.error, /2\.99\.0 不在已验证范围/);
+  assert.match(ctx.__agyPowertools.status.error, /2\.99\.0 不在已验证范围.*，且核心组件缺失：\w+ \(missing\).*界面增强已停用/);
   assert.equal(ctx.__agyPowertools.bundleHash, nativeBundleHash());
-  assert.equal(ctx.__agyCompatibilityError, undefined, '不应再出现指纹缺失这类难懂的报错');
-  assert.equal(ctx.__agyNativeBindings, undefined, '门禁停用时不应进入指纹解析');
+  assert.equal(ctx.__agyCompatibilityError, undefined, '原因已并入占位对象');
   assert.equal(ctx.__agyNativeBootPending, undefined);
   assert.equal(ctx.__agyClientGate, undefined);
-  assert.ok(warnings.some(w => w.includes('不在已验证范围')));
+  assert.equal(ctx.__agyClientWarning, '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.41.99），按兼容模式运行');
+  assert.ok(warnings.some(w => w.includes('未经验证')));
+  assert.ok(warnings.some(w => w.includes('界面增强已停用')));
 });
 
-test('区间内版本照常进入指纹解析（对照组）', () => {
+test('区间内版本核心组件缺失：保持原有兼容性报错，不挂占位（对照组）', () => {
   const { ctx } = bootIn('2.41.1');
   assert.equal(ctx.__agyPowertools, undefined);
+  assert.equal(ctx.__agyClientWarning, undefined);
+  assert.match(String(ctx.__agyCompatibilityError || ''), /^Antigravity compatibility:/);
+});
+
+test('AGY_TOOLS_FORCE_UI 视为已验证：无提示，失败时报原始兼容性错误便于排查', () => {
+  const warnings = [];
+  const ctx = {
+    location: { origin }, navigator: { userAgent: ua('2.99.0') },
+    console: { warn: (...a) => warnings.push(a.join(' ')), error() {}, log() {} },
+    setTimeout: () => 0, clearTimeout() {}, document: { head: {}, body: {}, readyState: 'complete' },
+    ReactDOM: { createRoot() {} }, React: {}, createFileRoute: () => opts => opts
+  };
+  ctx.window = ctx; ctx.top = ctx;
+  vm.createContext(ctx);
+  const src = nativeSource(origin, []).replace('globalThis.__agyForceUi=false', 'globalThis.__agyForceUi=true');
+  assert.ok(src.includes('globalThis.__agyForceUi=true'));
+  vm.runInContext(src, ctx);
+  assert.equal(ctx.__agyPowertools, undefined);
+  assert.equal(ctx.__agyClientWarning, undefined);
   assert.match(String(ctx.__agyCompatibilityError || ''), /^Antigravity compatibility:/);
 });
 
@@ -85,11 +105,12 @@ test('nativeSource 入口守卫与巡检使用同一判断', () => {
   assert.equal(ctx.__agyBundleHash, undefined);
 });
 
-test('evaluateClientGate 汇总版本、放行开关与原因', () => {
-  assert.deepEqual(evaluateClientGate(ua('2.41.1')), { clientVersion: '2.41.1', supported: true, reason: '' });
+test('evaluateClientGate：软门禁只提示不拦截', () => {
+  assert.deepEqual(evaluateClientGate(ua('2.41.1')), { clientVersion: '2.41.1', supported: true, verified: true, warning: '' });
   const out = evaluateClientGate(ua('2.99.0'));
-  assert.equal(out.supported, false);
-  assert.match(out.reason, /2\.99\.0/);
-  assert.equal(evaluateClientGate(ua('2.99.0'), true).supported, true, 'AGY_TOOLS_FORCE_UI 放行');
-  assert.equal(evaluateClientGate('').supported, true, '读不到版本时放行');
+  assert.equal(out.supported, true, '越界也继续尝试');
+  assert.equal(out.verified, false);
+  assert.match(out.warning, /2\.99\.0 未经验证/);
+  assert.equal(evaluateClientGate(ua('2.99.0'), true).verified, true, 'AGY_TOOLS_FORCE_UI 视为已验证');
+  assert.equal(evaluateClientGate('').verified, true, '读不到版本时不提示');
 });
