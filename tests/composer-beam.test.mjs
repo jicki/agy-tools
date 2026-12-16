@@ -77,7 +77,7 @@ function fakeGl() {
     uniform2f() {},
     uniform1f() {},
     uniform1i() {},
-    uniform4fv() {},
+    uniform4fv(_loc, value) { calls.colors = Array.from(value); },
     clearColor() {},
     clear() {},
     viewport() {},
@@ -115,7 +115,7 @@ function makeRaf() {
   };
 }
 
-function setup({ withGl, running = [], hidden = false } = {}) {
+function setup({ withGl, running = [], hidden = false, options } = {}) {
   const card = element('div');
   card.style = {};
   card.getBoundingClientRect = () => ({ width: 320, height: 96 });
@@ -147,7 +147,8 @@ function setup({ withGl, running = [], hidden = false } = {}) {
     addEventListener(name) { win.__listeners[name] = (win.__listeners[name] || 0) + 1; },
     removeEventListener(name) { win.__listeners[name] = Math.max(0, (win.__listeners[name] || 0) - 1); },
   };
-  const gl = fakeGl().gl;
+  const glx = fakeGl();
+  const gl = glx.gl;
   const raf = makeRaf();
   let items = running;
   const adapter = { runningConversations: () => items };
@@ -157,14 +158,14 @@ function setup({ withGl, running = [], hidden = false } = {}) {
     document: doc,
     window: win,
     adapter,
-    options: () => ({ enabled: true, composerBeam: true }),
+    options: () => options || { enabled: true, composerBeam: true },
     activeId: () => '',
     getComputedStyle: () => ({ position: 'relative', borderTopLeftRadius: '16px', borderRadius: '16px' }),
     requestAnimationFrame: raf.request,
     cancelAnimationFrame: raf.cancel,
   });
   return {
-    beam, card, doc, win, raf, head, created,
+    beam, card, doc, win, raf, head, created, gl, glCalls: glx.calls,
     setRunning(next) { items = next; },
   };
 }
@@ -222,4 +223,27 @@ test('dispose 取消 RAF、移除画布与样式表并解绑事件', () => {
   assert.equal(fixture.doc.__listeners.visibilitychange, 0);
   assert.equal(fixture.win.__listeners.blur, 0);
   assert.equal(fixture.win.__listeners.focus, 0);
+});
+
+test('流光配色跟随设置：极光换成青→紫→粉，gemini 与回退样式同步', () => {
+  const aurora = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, sidebarBeamPalette: 'aurora' } });
+  aurora.raf.run(aurora.raf.calls[0], 16);
+  const colors = aurora.glCalls.colors;
+  assert.ok(colors, '每帧上传调色板');
+  assert.equal(colors.length, 12);
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  assert.ok(near(colors[0], 0.133) && near(colors[1], 0.827) && near(colors[2], 0.933), '极光首色为青色');
+  assert.ok(near(colors[8], 0.957) && near(colors[9], 0.447) && near(colors[10], 0.714), '极光末色为粉色');
+  aurora.beam.dispose();
+
+  const gemini = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true } });
+  gemini.raf.run(gemini.raf.calls[0], 16);
+  assert.ok(near(gemini.glCalls.colors[0], 0.259), '默认仍是 gemini 蓝');
+  gemini.beam.dispose();
+
+  // 退化路径没有逐帧重绘，配色靠 data 属性切换
+  const css = setup({ withGl: false, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, sidebarBeamPalette: 'aurora' } });
+  const fallback = css.card.querySelector('.agy-composer-beam-fallback');
+  assert.equal(fallback.getAttribute('data-agy-cb-palette'), 'aurora');
+  css.beam.dispose();
 });
