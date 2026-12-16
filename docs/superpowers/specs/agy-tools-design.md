@@ -27,7 +27,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 
 **运行骨架**：`sidecars/inspector/main.mjs`、`sidecars/inspector/sidecar.json`、`lib/native-host.mjs`、`lib/lifecycle.mjs`、`lib/launcher.mjs`、`lib/relaunch-worker.mjs`、`lib/worker-process.mjs`、`lib/runtime-control.mjs`、`lib/settings.mjs`、`lib/package.mjs`、`lib/atomic-fs.mjs`、`lib/paths.mjs`、`scripts/install.mjs`、`scripts/uninstall.mjs`、`scripts/launch-macos.mjs`、`install.sh`、`uninstall.sh`。
 
-> `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。
+> `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。判定条件是端口缺失持续 `MISSING_DEBUG_PORT_GRACE_MS`（30 秒），不是固定轮询次数。
 
 **注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-themes.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
 
@@ -142,7 +142,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 - 设置页预览卡复用同一份 `data-agy-sb-*` 样式，显示实时活跃任务数；点击前两张示例卡切换动效。
 - 宿主自带 spinner 由 `html[data-agy-sb-hide-spinner]` 下的 `.animate-spin` 规则隐藏；该属性随控制器创建而常开，`dispose()` 时移除。
 - `lib/native-composer-beam.js` 在 `.surface-composer-card` 内插入 WebGL 画布，沿卡片 `border-radius` 画一条旋转光带；仅当当前会话在运行时启动 RAF，`document.hidden` 或窗口失焦时暂停。WebGL 不可用、着色器失败或上下文丢失时退化为 CSS 渐变边框动画。
-- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启）；侧栏另有 `sidebarBeamStyle`、`sidebarBeamPalette`、`sidebarStatusPill`。
+- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启）；侧栏另有 `sidebarBeamStyle`、`sidebarBeamPalette`、`sidebarStatusPill`。`sidebarBeamPalette` 同时决定输入框流光的调色板（gemini 蓝紫红 / 极光 青紫粉），WebGL 路径逐帧上传对应三色，CSS 退化路径按 `data-agy-cb-palette` 切换变量。
 - **不做**：3D 任务进度粒子球、流光速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、后台会话系统通知（宿主 `WebNotificationService` 已覆盖完成与待确认两类事件）。
 
 ### 4.6 主题预设
@@ -177,7 +177,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 | `localizeHostUi` | `true` | 只读，不在设置页暴露 |
 | `sidebarBeam` | `true` | 侧栏运行中流光与未读圆点 |
 | `sidebarBeamStyle` | `'sweep'` | 运行中动效：`sweep` / `glow` |
-| `sidebarBeamPalette` | `'gemini'` | 运行中配色：`gemini` / `aurora` |
+| `sidebarBeamPalette` | `'gemini'` | 运行中配色：`gemini` / `aurora`；侧栏动效与输入框流光共用 |
 | `sidebarStatusPill` | `true` | 运行中 / 待确认标签 |
 | `composerBeam` | `true` | 工作时输入框流光 |
 

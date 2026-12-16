@@ -7,7 +7,7 @@ import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore } from '../../lib/settings.mjs';
-import { createColdStartRelaunchCoordinator, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
+import { createColdStartRelaunchCoordinator, manualLaunchCommand, maybePromptPostUpdateRelaunch, missingPortGraceElapsed, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
@@ -25,7 +25,7 @@ const isDirectRun = (() => {
 if (isDirectRun) {
   const paths = installationPaths();
   const settings = createSettingsStore(paths.data);
-  let missingPortPolls = 0, everConnectedDebugPort = false;
+  let missingPortPolls = 0, missingPortSince = 0, everConnectedDebugPort = false;
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
     dataDir: paths.data,
     home: paths.home
@@ -40,6 +40,7 @@ if (isDirectRun) {
       const wasConnected = everConnectedDebugPort;
       everConnectedDebugPort = true;
       missingPortPolls = 0;
+      missingPortSince = 0;
       if (!wasConnected) {
         try { recordDebugPortReady({ dataDir: paths.data }); } catch {}
       }
@@ -49,7 +50,8 @@ if (isDirectRun) {
       const current = settings.get();
       if (current.enabled === false) return;
       missingPortPolls++;
-      if (current.enabled !== false && missingPortPolls >= 2) {
+      if (!missingPortSince) missingPortSince = Date.now();
+      if (current.enabled !== false && missingPortGraceElapsed({ since: missingPortSince })) {
         if (process.platform === 'darwin') {
           const autoRes = relaunchCoordinator.attemptMac({
             enabled: current.enabled !== false

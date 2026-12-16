@@ -18,6 +18,8 @@ import {
   recordDebugPortReady,
   scheduleRelaunchWithDebugPort,
   verifyRelaunchStarted,
+  missingPortGraceElapsed,
+  MISSING_DEBUG_PORT_GRACE_MS,
 } from '../lib/launcher.mjs';
 import { startSidecarWebUi, renderAuxPaneHtml } from '../lib/sidecar-ui.mjs';
 
@@ -191,9 +193,12 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     assert.ok(script.includes('/usr/bin/open -a "$target" --args --remote-debugging-port=0 >/dev/null 2>&1'));
     assert.ok(!script.includes('--remote-debugging-port=0 >/dev/null 2>&1 &'));
 
-    // Verify sidecars/inspector/main.mjs waits until missingPortPolls >= 2 before cold-start macAutoRelaunch
+    // sidecars/inspector/main.mjs 要等端口缺失持续到宽限期（MISSING_DEBUG_PORT_GRACE_MS）才冷启动重启，
+    // 避免冷启动时端口尚未就绪就白重启一次。
     const mainSrc = readFileSync(join(process.cwd(), 'sidecars', 'inspector', 'main.mjs'), 'utf8');
-    assert.match(mainSrc, /if\s*\(current\.enabled\s*!==\s*false\s*&&\s*missingPortPolls\s*>=\s*2\)\s*\{[\s\S]*?relaunchCoordinator\.attemptMac/);
+    assert.match(mainSrc, /if \(!missingPortSince\) missingPortSince = Date\.now\(\);/);
+    assert.match(mainSrc, /if\s*\(current\.enabled\s*!==\s*false\s*&&\s*missingPortGraceElapsed\(\{\s*since:\s*missingPortSince\s*\}\)\)\s*\{[\s\S]*?relaunchCoordinator\.attemptMac/);
+    assert.ok(!mainSrc.includes('missingPortPolls >= 2'), '旧的两次轮询阈值已移除');
 
     if (process.platform !== 'win32') {
       const check = spawnSync('sh', ['-n', '-c', script], { encoding: 'utf8' });
@@ -542,4 +547,15 @@ test('Issues #444 & #453: inspector sidecar timestamps status logs and skips aut
   const mainSrc = readFileSync(join(process.cwd(), 'sidecars', 'inspector', 'main.mjs'), 'utf8');
   assert.match(mainSrc, /onStatus:\s*message\s*=>\s*console\.log\(`\[\$\{new Date\(\)\.toISOString\(\)\}\] \$\{message\}`\)/);
     assert.match(mainSrc, /onMissingDebugPort\(\) \{\s*if \(everConnectedDebugPort\) return;\s*const current = settings\.get\(\);\s*if \(current\.enabled === false\) return;\s*missingPortPolls\+\+;/);
+});
+
+test('端口缺失要持续到宽限期（30 秒）才判定为没有调试参数', () => {
+  assert.equal(MISSING_DEBUG_PORT_GRACE_MS, 30_000);
+  assert.equal(missingPortGraceElapsed({ since: 0 }), false, '还没开始计时');
+  const start = 1_000_000;
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000 }), false, '一次轮询不算缺失');
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 29_999 }), false);
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 30_000 }), true);
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000, graceMs: 4_000 }), true, '阈值可覆盖');
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000, graceMs: -1 }), true, '非法阈值按 0 处理');
 });
