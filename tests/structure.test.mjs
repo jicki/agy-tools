@@ -29,10 +29,10 @@ test('sidecar 版本环境变量改名为 AGY_TOOLS_VERSION', () => {
   assert.ok(read('sidecars/inspector/sidecar.json').includes('AGY_TOOLS_VERSION'));
 });
 
-test('设置项收敛为 18 个键', async () => {
+test('设置项收敛为 20 个键', async () => {
   const { DEFAULT_SETTINGS } = await import('../lib/settings.mjs');
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [
-    'compact', 'composerBeam', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
+    'compact', 'composerBeam', 'composerBeamPalette', 'composerBeamStyle', 'contextRing', 'enabled', 'fontSize', 'keepOverviewOpen',
     'localizeHostUi', 'overviewQuota', 'pinOverview', 'progress',
     'quickOverview', 'responseBranch', 'sidebarBeam', 'sidebarBeamPalette', 'sidebarBeamStyle', 'sidebarStatusPill', 'speedStats', 'theme',
   ]);
@@ -104,4 +104,12 @@ test('版本号只来自 package.json：元数据一致，渲染端不写死版�
     assert.match(read(file), /globalThis\.__agyVersion/, `${file} 应读取注入的版本号`);
   }
   assert.match(read('lib/native-host.mjs'), /globalThis\.__agyVersion=\$\{JSON\.stringify\(pluginVersion\)\}/);
+});
+
+test('侧栏运行态与输入框流光在设置变更后立即同步，不依赖 1 秒轮询', () => {
+  const ui = read('lib/native-ui.js');
+  assert.ok(ui.includes('let composerBeamSync=()=>{}, sidebarMonitorSync=()=>{};'), '同步钩子先声明后赋值，避免设置路径提前调用时 TDZ');
+  assert.match(ui, /const applyOptions=\(\)=>\{[\s\S]*?sidebarMonitorSync\(\);composerBeamSync\(\)/, '应用设置时立刻同步两处动效');
+  assert.ok(ui.includes('if (sidebarMonitor) sidebarMonitorSync = () => sidebarMonitor.sync?.();'), '侧栏监控创建后接上真实实现');
+  assert.ok(ui.includes('if (composerBeam) composerBeamSync = () => composerBeam.sync?.();'), '输入框流光创建后接上真实实现');
 });

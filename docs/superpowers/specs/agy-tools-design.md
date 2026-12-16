@@ -142,7 +142,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 - 设置页预览卡复用同一份 `data-agy-sb-*` 样式，显示实时活跃任务数；点击前两张示例卡切换动效。
 - 宿主自带 spinner 由 `html[data-agy-sb-hide-spinner]` 下的 `.animate-spin` 规则隐藏；该属性随控制器创建而常开，`dispose()` 时移除。
 - `lib/native-composer-beam.js` 在 `.surface-composer-card` 内插入 WebGL 画布，沿卡片 `border-radius` 画一条旋转光带；仅当当前会话在运行时启动 RAF，`document.hidden` 或窗口失焦时暂停。WebGL 不可用、着色器失败或上下文丢失时退化为 CSS 渐变边框动画。
-- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启）；侧栏另有 `sidebarBeamStyle`、`sidebarBeamPalette`、`sidebarStatusPill`。`sidebarBeamPalette` 同时决定输入框流光的调色板（gemini 蓝紫红 / 极光 青紫粉），WebGL 路径逐帧上传对应三色，CSS 退化路径按 `data-agy-cb-palette` 切换变量。
+- 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启），动效与配色各由独立设置决定：侧栏用 `sidebarBeamStyle` / `sidebarBeamPalette`（另有 `sidebarStatusPill`），输入框用 `composerBeamStyle` / `composerBeamPalette`，取值同为 `sweep`/`glow`/`dual`/`breath`/`sparkle`/`wave` 与 `gemini`/`aurora`/`sunset`/`ocean`/`sakura`/`emerald`，两套互不影响。WebGL 路径逐帧上传所选三色，CSS 退化路径按 `data-agy-cb-palette` / `data-agy-cb-style` 切换变量与动画。
 - **不做**：3D 任务进度粒子球、流光速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、后台会话系统通知（宿主 `WebNotificationService` 已覆盖完成与待确认两类事件）。
 
 ### 4.6 主题预设
@@ -176,10 +176,12 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 | `responseBranch` | `true` | 会话分支入口 |
 | `localizeHostUi` | `true` | 只读，不在设置页暴露 |
 | `sidebarBeam` | `true` | 侧栏运行中流光与未读圆点 |
-| `sidebarBeamStyle` | `'sweep'` | 运行中动效：`sweep` / `glow` |
-| `sidebarBeamPalette` | `'gemini'` | 运行中配色：`gemini` / `aurora`；侧栏动效与输入框流光共用 |
+| `sidebarBeamStyle` | `'sweep'` | 运行中动效：`sweep` / `glow` / `dual` / `breath` / `sparkle` / `wave` |
+| `sidebarBeamPalette` | `'gemini'` | 侧栏运行中配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
 | `sidebarStatusPill` | `true` | 运行中 / 待确认标签 |
 | `composerBeam` | `true` | 工作时输入框流光 |
+| `composerBeamStyle` | `'sweep'` | 输入框动效：`sweep` / `glow` / `dual` / `breath` / `sparkle` / `wave` |
+| `composerBeamPalette` | `'gemini'` | 输入框配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
 
 设置页只保留上述可编辑项，分为「外观」与「统计」两组；删除其余五组与跨组搜索、导入导出、恢复默认分组等外围。
 

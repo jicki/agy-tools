@@ -1028,7 +1028,11 @@ test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡�
   assert.ok(text.includes('进行中的会话'));
   assert.equal(ui.collectText(ui.find(tree, 'agy-sb-active-count')), '3 个活跃任务');
   assert.ok(text.includes('底部扫光 / 极光') && text.includes('内发光脉冲 / 极光') && text.includes('外光晕脉冲 / 等待确认态'));
+  assert.ok(text.includes('双流对冲 / 极光') && text.includes('呼吸边框 / 极光') && text.includes('星点闪烁 / 极光') && text.includes('波浪起伏 / 极光'));
   assert.ok(text.includes('运行中') && text.includes('待确认'));
+  for (const id of ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']) {
+    assert.ok(ui.find(tree, `agy-sb-style-${id}`), `预览卡包含 ${id} 样式`);
+  }
 
   const sweep = ui.find(tree, 'agy-sb-style-sweep'), glow = ui.find(tree, 'agy-sb-style-glow');
   assert.equal(sweep.props['aria-pressed'], true);
@@ -1042,6 +1046,8 @@ test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡�
   assert.equal(palette.props.value, 'aurora');
   palette.props.onChange({ target: { value: 'gemini' } });
   assert.deepEqual(changes.at(-1), { sidebarBeamPalette: 'gemini' });
+  const paletteOptions = ui.findAll(palette, n => n.type === 'option').map(n => n.props.value);
+  assert.deepEqual(paletteOptions, ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald'], '配色可选六套');
   assert.ok(ui.find(tree, 'agy-setting-row-sidebarStatusPill'));
   ui.dispose();
 
@@ -1049,6 +1055,42 @@ test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡�
   const offTree = off.renderSettings();
   assert.equal(off.find(offTree, 'agy-sb-preview'), null, '关闭流光时不显示预览与子选项');
   assert.equal(off.find(offTree, 'agy-sb-palette-select'), null);
+  off.dispose();
+});
+
+test('设置页输入框流光：动效与配色各自独立，选择后立即写入设置', () => {
+  const changes = [];
+  const ui = createOverviewHarness(null, {
+    language: 'zh-CN',
+    sidebarBeam: true, sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora',
+    composerBeam: true, composerBeamStyle: 'sweep', composerBeamPalette: 'gemini'
+  }, { onChange: patch => changes.push(JSON.parse(JSON.stringify(patch))) });
+  const tree = ui.renderSettings();
+
+  const styleSelect = ui.find(tree, 'agy-cb-style-select');
+  assert.ok(styleSelect, '输入框动效选择存在');
+  assert.equal(styleSelect.props.value, 'sweep', '读取输入框自己的动效');
+  styleSelect.props.onChange({ target: { value: 'wave' } });
+  assert.deepEqual(changes.at(-1), { composerBeamStyle: 'wave' }, '只写输入框动效');
+  assert.deepEqual(ui.findAll(styleSelect, n => n.type === 'option').map(n => n.props.value), ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']);
+
+  const paletteSelect = ui.find(tree, 'agy-cb-palette-select');
+  assert.ok(paletteSelect, '输入框配色选择存在');
+  assert.equal(paletteSelect.props.value, 'gemini', '读取输入框自己的配色');
+  paletteSelect.props.onChange({ target: { value: 'ocean' } });
+  assert.deepEqual(changes.at(-1), { composerBeamPalette: 'ocean' }, '只写输入框配色');
+  assert.deepEqual(ui.findAll(paletteSelect, n => n.type === 'option').map(n => n.props.value), ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald']);
+
+  // 侧栏控件不受输入框设置影响
+  const sidebarPalette = ui.find(tree, 'agy-sb-palette-select');
+  assert.equal(sidebarPalette.props.value, 'aurora');
+  assert.equal(ui.find(tree, 'agy-sb-style-glow').props['aria-pressed'], true);
+  ui.dispose();
+
+  const off = createOverviewHarness(null, { language: 'zh-CN', composerBeam: false }, {});
+  const offTree = off.renderSettings();
+  assert.equal(off.find(offTree, 'agy-cb-style-select'), null, '关闭输入框流光时不显示子选项');
+  assert.equal(off.find(offTree, 'agy-cb-palette-select'), null);
   off.dispose();
 });
 

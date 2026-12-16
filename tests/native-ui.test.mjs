@@ -3300,7 +3300,7 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
     XP: 'switch'
   });
   vm.runInContext(panelsCode, ctx);
-  let opts = { enabled: true, keepOverviewOpen: true, pinOverview: false };
+  let opts = { enabled: true, keepOverviewOpen: true, pinOverview: false, composerBeam: true };
   const panels = ctx.__agyPanels({
     t: s => s,
     options: () => opts,
@@ -3352,7 +3352,7 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
     'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize', 'agy-setting-row-theme',
     'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
     'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch',
-    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam'
+    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamStyle', 'agy-setting-row-composerBeamPalette'
   ]);
   const pinRow = rows[rowIds.indexOf('agy-setting-row-pinOverview')];
   assert.equal(pinRow.props.label, '窄窗口固定概览面板');

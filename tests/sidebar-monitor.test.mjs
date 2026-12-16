@@ -267,3 +267,35 @@ test('找不到标题容器时不插标签，避免压住行尾按钮', () => {
   assert.equal(r.children.some(c => c.className === 'agy-sb-pill'), false);
   monitor.dispose();
 });
+
+test('六种运行态动效与六套配色都有样式、标签与合法的三色定义', async () => {
+  const mod = await import('../lib/native-sidebar-monitor.js');
+  assert.deepEqual([...mod.AGY_SB_STYLES], ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']);
+  assert.deepEqual([...mod.AGY_SB_PALETTES], ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald']);
+  for (const style of mod.AGY_SB_STYLES) assert.ok(mod.AGY_SB_STYLE_LABELS[style], `${style} 有中文标签`);
+  for (const palette of mod.AGY_SB_PALETTES) {
+    assert.ok(mod.AGY_SB_PALETTE_LABELS[palette], `${palette} 有标签`);
+    const colors = mod.AGY_SB_PALETTE_COLORS[palette];
+    assert.equal(colors.length, 3);
+    for (const hex of colors) assert.match(hex, /^#[0-9A-F]{6}$/i);
+    assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-palette="${palette}"]{--agy-sb-c1:${colors[0]}`), `${palette} 的变量已写入样式`);
+  }
+  for (const key of ['agy-sb-sweep-rev', 'agy-sb-waverun', 'agy-sb-breath', 'agy-sb-sparkle']) {
+    assert.ok(mod.AGY_SB_STYLE.includes(`@keyframes ${key}`), `${key} 动画存在`);
+  }
+  for (const style of ['dual', 'breath', 'sparkle', 'wave']) {
+    assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-style="${style}"]`), `${style} 有专属规则`);
+  }
+  assert.equal(mod.resolveSidebarStyle('wave'), 'wave');
+  assert.equal(mod.resolveSidebarPalette('emerald'), 'emerald');
+  assert.equal(mod.resolveSidebarStyle('halo'), 'sweep');
+  assert.equal(mod.resolveSidebarPalette('neon'), 'gemini');
+});
+
+test('悬停宿主行时状态标签让位，避免被归档 / 更多按钮压住', async () => {
+  const { AGY_SB_STYLE } = await import('../lib/native-sidebar-monitor.js');
+  assert.ok(
+    AGY_SB_STYLE.includes('[data-testid="conversation-row-sidebar"]:hover .agy-sb-pill{visibility:hidden}'),
+    '用 visibility 隐藏标签：不改变行宽，悬停时标题不会跳动'
+  );
+});

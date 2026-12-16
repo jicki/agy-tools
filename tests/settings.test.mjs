@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { createSettingsStore, DEFAULT_SETTINGS, normalizeSettings, resolveHostUiLanguage } from '../lib/settings.mjs';
 import * as settingsModule from '../lib/settings.mjs';
 
-const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'sidebarBeamStyle', 'sidebarBeamPalette', 'sidebarStatusPill', 'composerBeam'];
-const NON_BOOLEAN_KEYS = ['fontSize', 'theme', 'sidebarBeamStyle', 'sidebarBeamPalette'];
+const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'sidebarBeamStyle', 'sidebarBeamPalette', 'sidebarStatusPill', 'composerBeam', 'composerBeamStyle', 'composerBeamPalette'];
+const NON_BOOLEAN_KEYS = ['fontSize', 'theme', 'sidebarBeamStyle', 'sidebarBeamPalette', 'composerBeamStyle', 'composerBeamPalette'];
 
 function withStore(t, prefix = 'agy-settings-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -15,7 +15,7 @@ function withStore(t, prefix = 'agy-settings-') {
   return { directory, file: join(directory, 'settings.json'), store: createSettingsStore(directory) };
 }
 
-test('DEFAULT_SETTINGS has exactly the eighteen retained keys with their defaults', () => {
+test('DEFAULT_SETTINGS has exactly the twenty retained keys with their defaults', () => {
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...RETAINED_KEYS].sort());
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     enabled: true,
@@ -35,7 +35,9 @@ test('DEFAULT_SETTINGS has exactly the eighteen retained keys with their default
     sidebarBeamStyle: 'sweep',
     sidebarBeamPalette: 'gemini',
     sidebarStatusPill: true,
-    composerBeam: true
+    composerBeam: true,
+    composerBeamStyle: 'sweep',
+    composerBeamPalette: 'gemini'
   });
   assert.equal(Object.isFrozen(DEFAULT_SETTINGS), true);
 });
@@ -164,17 +166,35 @@ test('localizeHostUi toggle persists and reset restores it', t => {
   assert.equal(store.reset().localizeHostUi, true);
 });
 
-test('侧栏动效与配色只接受内置取值，非法值回落默认', t => {
+test('侧栏与输入框的动效、配色各自只接受内置取值，非法值回落默认', t => {
   const { file, store } = withStore(t, 'agy-sb-style-');
-  for (const style of ['sweep', 'glow']) assert.equal(store.set({ sidebarBeamStyle: style }).sidebarBeamStyle, style);
-  for (const palette of ['gemini', 'aurora']) assert.equal(store.set({ sidebarBeamPalette: palette }).sidebarBeamPalette, palette);
+  for (const style of ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']) {
+    assert.equal(store.set({ sidebarBeamStyle: style }).sidebarBeamStyle, style);
+    assert.equal(store.set({ composerBeamStyle: style }).composerBeamStyle, style);
+  }
+  for (const palette of ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald']) {
+    assert.equal(store.set({ sidebarBeamPalette: palette }).sidebarBeamPalette, palette);
+    assert.equal(store.set({ composerBeamPalette: palette }).composerBeamPalette, palette);
+  }
   assert.equal(store.set({ sidebarStatusPill: false }).sidebarStatusPill, false);
+  // 两套设置互不联动：
+  store.set({ sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora' });
+  store.set({ composerBeamStyle: 'wave', composerBeamPalette: 'ocean' });
+  const both = store.get();
+  assert.equal(both.sidebarBeamStyle, 'glow');
+  assert.equal(both.sidebarBeamPalette, 'aurora');
+  assert.equal(both.composerBeamStyle, 'wave');
+  assert.equal(both.composerBeamPalette, 'ocean');
   for (const bad of ['', 'halo', 'Glow', true, 1, null]) {
     assert.throws(() => store.set({ sidebarBeamStyle: bad }), /设置选项无效/, JSON.stringify(bad));
     assert.throws(() => store.set({ sidebarBeamPalette: bad }), /设置选项无效/, JSON.stringify(bad));
+    assert.throws(() => store.set({ composerBeamStyle: bad }), /设置选项无效/, JSON.stringify(bad));
+    assert.throws(() => store.set({ composerBeamPalette: bad }), /设置选项无效/, JSON.stringify(bad));
   }
   assert.throws(() => store.set({ sidebarStatusPill: 'yes' }), /设置选项无效/);
-  writeFileSync(file, JSON.stringify({ sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon' }));
+  writeFileSync(file, JSON.stringify({ sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon', composerBeamStyle: 'halo', composerBeamPalette: 'neon' }));
   assert.equal(store.get().sidebarBeamStyle, 'sweep');
   assert.equal(store.get().sidebarBeamPalette, 'gemini');
+  assert.equal(store.get().composerBeamStyle, 'sweep');
+  assert.equal(store.get().composerBeamPalette, 'gemini');
 });

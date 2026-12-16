@@ -32,10 +32,11 @@ Antigravity 2.0 的本地界面增强插件，只做五件事。
 
 侧栏运行中的会话显示动效，未读会话显示圆点；当前会话运行时输入框边框显示流光。
 
-- 运行中动效可选「底部扫光」或「内发光脉冲」，配色可选 Gemini 或极光；输入框流光用同一套配色。
+- 运行中动效六选一：底部扫光、内发光脉冲、双流对冲（两条光带反向追赶）、呼吸边框（整圈细描边缓慢明暗）、星点闪烁（扫光加一排呼吸亮点）、波浪起伏。
+- 配色六选一：Gemini、极光、落日、深海、樱粉、翡翠；动效六选一：底部扫光、内发光脉冲、双流对冲、呼吸边框、星点闪烁、波浪起伏。侧栏与输入框各自独立选择，互不影响。
 - 等待确认时，不论选了哪种动效，统一显示琥珀色外光晕脉冲。
 - 运行中的会话标题后显示「运行中 / 待确认」标签，可以关闭。
-- 设置页有一张预览卡：顶部显示当前活跃任务数，下方三张示例卡对应三种状态，点击前两张即可切换动效。
+- 设置页有一张预览卡：顶部显示当前活跃任务数，下方六张示例卡对应六种动效，点击任意一张即可切换；末尾另有一张等待确认态示例。
 
 不做 3D 粒子球，也不提供流光速度或粗细调节。
 
@@ -101,10 +102,12 @@ sh ./install.sh --uninstall
 | `responseBranch` | 开启 | 会话分支入口 |
 | `localizeHostUi` | 开启 | 将宿主界面文案译为中文 |
 | `sidebarBeam` | 开启 | 侧栏运行中流光与未读圆点 |
-| `sidebarBeamStyle` | `sweep` | 运行中动效：`sweep` 底部扫光 / `glow` 内发光脉冲 |
-| `sidebarBeamPalette` | `gemini` | 运行中配色：`gemini` / `aurora`（极光），同时作用于侧栏动效与输入框流光 |
+| `sidebarBeamStyle` | `sweep` | 运行中动效：`sweep` / `glow` / `dual` / `breath` / `sparkle` / `wave` |
+| `sidebarBeamPalette` | `gemini` | 侧栏运行中配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
 | `sidebarStatusPill` | 开启 | 会话标题后显示「运行中 / 待确认」标签 |
 | `composerBeam` | 开启 | 工作时输入框流光 |
+| `composerBeamStyle` | `sweep` | 输入框动效：`sweep` / `glow` / `dual` / `breath` / `sparkle` / `wave` |
+| `composerBeamPalette` | `gemini` | 输入框配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
 
 未知键会被忽略，越界值回落到默认值。
 
