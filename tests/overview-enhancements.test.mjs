@@ -898,6 +898,37 @@ test('StatusCard 优先读取最新状态，并处理无额度数据与超出窗
   ui.dispose();
 });
 
+test('StatusCard 分两张卡：上下文卡只看上下文，会话卡看会话与额度', () => {
+  const now = Date.now();
+  const state = {
+    conversationId: 'conv-1',
+    contextWindow: { usedTokens: 500000, maxTokens: 1000000, usedPercent: 50 },
+    telemetry: { latestTps: 40 }
+  };
+  const account = { groups: [{ displayName: 'Claude/GPT', buckets: [
+    { bucketId: 'five-hour', window: '5h', remainingFraction: 0.4, resetTimeMs: now + 3600_000 },
+    { bucketId: 'weekly', window: 'weekly', remainingFraction: 0.7, resetTimeMs: now + 86400_000 }
+  ] }] };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, account, adapter: {} });
+
+  const ctx = ui.renderStatusCard({ data: state, focus: 'context' });
+  assert.equal(ui.find(ctx, 'agy-status-card').props['data-focus'], 'context');
+  assert.ok(ui.collectText(ui.find(ctx, 'agy-status-card')).startsWith('上下文'), '标题是上下文');
+  assert.ok(ui.find(ctx, 'agy-status-context'), '上下文行保留');
+  for (const id of ['agy-status-session', 'agy-status-speed', 'agy-status-5h', 'agy-status-weekly', 'agy-status-copy', 'agy-status-copy-summary']) {
+    assert.equal(ui.find(ctx, id), null, `${id} 不出现在上下文卡`);
+  }
+
+  const ses = ui.renderStatusCard({ data: state, focus: 'session' });
+  assert.equal(ui.find(ses, 'agy-status-card').props['data-focus'], 'session');
+  assert.ok(ui.collectText(ui.find(ses, 'agy-status-card')).startsWith('会话'), '标题是会话');
+  for (const id of ['agy-status-session', 'agy-status-speed', 'agy-status-5h', 'agy-status-weekly', 'agy-status-copy-summary']) {
+    assert.ok(ui.find(ses, id), `${id} 出现在会话卡`);
+  }
+  assert.equal(ui.find(ses, 'agy-status-context'), null, '会话卡不再重复上下文行');
+  ui.dispose();
+});
+
 test('StatusCard 复制会话 ID 后短暂显示已复制', async () => {
   const state = { conversationId: 'conv-xyz', contextWindow: {}, telemetry: {} };
   const ui = createOverviewHarness(null, { language: 'zh-CN' }, { state, adapter: {} });
