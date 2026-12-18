@@ -122,6 +122,17 @@ test('nativeSource parses cleanly with vm.Script, exports project dashboard help
   }
 });
 
+test('nativeSource applies host localization at document start before React boot wait', () => {
+  const origin = 'https://127.0.0.1:5000';
+  const source = nativeSource(origin, [], { settingsObj: { enabled: true, localizeHostUi: true } });
+  const applyIdx = source.indexOf('globalThis.__agyLocalization?.apply("zh-CN",false)');
+  const bootIdx = source.indexOf('globalThis.__agyNativeBootPending=true');
+  assert.ok(applyIdx > 0, 'nativeSource should apply host localization');
+  assert.ok(bootIdx > applyIdx, 'localization must run before boot wait');
+  const off = nativeSource(origin, [], { settingsObj: { enabled: true, localizeHostUi: false } });
+  assert.ok(off.includes('globalThis.__agyLocalization?.apply("en",false)'), 'disabled localization should apply en');
+});
+
 test('nativeSource and startNativeIntegration fingerprint bundles with bundleHash so same-version hot-installs reload live UI and health rejects stale hashes', async () => {
   const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   const expectedHash = nativeBundleHash();

@@ -123,7 +123,7 @@ test('executable discovery, post-update prompt guards, and relaunch scheduling p
     assert.equal(spawned[0].opts.env.ELECTRON_RUN_AS_NODE, undefined);
     assert.equal(spawned[0].opts.env.ANTIGRAVITY_LS_ADDRESS, undefined);
     assert.equal(spawned[0].opts.env.AGY_RELAUNCH_TARGET, exe);
-    assert.match(spawned[0].args[1], /open -a "\$target" --args --remote-debugging-port=0/);
+    assert.match(spawned[0].args[1], /open -n -a "\$target" --args --remote-debugging-port=0/);
     assert.equal(shouldPromptPostUpdate({ dataDir, installDir, env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000' }, now: now + 1000 }).prompt, false);
     assert.equal(shouldPromptPostUpdate({ dataDir, installDir, env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:6000' }, now: now + 1000 }).reason, 'cooldown');
   } finally {
@@ -131,7 +131,7 @@ test('executable discovery, post-update prompt guards, and relaunch scheduling p
   }
 });
 
-test('macOS relaunch script uses staged graceful shutdown, monitors full Contents/ tree, scrubs env, and omits -n (Issue #128)', () => {
+test('macOS relaunch script uses staged graceful shutdown, monitors full Contents/ tree, scrubs env, and forces a new instance with -n', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-relaunch-mac-'));
   try {
     const appBundle = join(root, 'Antigravity.app');
@@ -189,8 +189,7 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     assert.ok(script.includes('sleep 1.0'));
     assert.ok(!script.includes('pgrep -f'));
     assert.ok(!script.includes('osascript'));
-    assert.ok(!script.includes('/usr/bin/open -n'));
-    assert.ok(script.includes('/usr/bin/open -a "$target" --args --remote-debugging-port=0 >/dev/null 2>&1'));
+    assert.ok(script.includes('/usr/bin/open -n -a "$target" --args --remote-debugging-port=0 >/dev/null 2>&1'));
     assert.ok(!script.includes('--remote-debugging-port=0 >/dev/null 2>&1 &'));
 
     // sidecars/inspector/main.mjs 要等端口缺失持续到宽限期（MISSING_DEBUG_PORT_GRACE_MS）才冷启动重启，
@@ -368,7 +367,7 @@ test('relaunch scripts escalate lingering POSIX processes to SIGKILL and resolve
     assert.ok(macScript.includes('kill -TERM $pids'));
     assert.ok(macScript.includes('kill -KILL $pids'));
     assert.ok(macScript.includes('$AGY_RELAUNCH_TARGET/Contents/'));
-    assert.ok(!macScript.includes('/usr/bin/open -n'));
+    assert.ok(macScript.includes('/usr/bin/open -n -a "$target" --args --remote-debugging-port=0'));
     if (process.platform !== 'win32') {
       assert.equal(spawnSync('sh', ['-n', '-c', macScript], { encoding: 'utf8' }).status, 0);
     }
