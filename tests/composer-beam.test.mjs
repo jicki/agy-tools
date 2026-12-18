@@ -52,7 +52,7 @@ function element(tag = 'div') {
 }
 
 function fakeGl() {
-  const calls = { draw: 0, cancel: 0, uniform1i: [] };
+  const calls = { draw: 0, cancel: 0, uniform1i: [], uniform1f: new Map() };
   const gl = {
     VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
     ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, TRIANGLE_STRIP: 8, COLOR_BUFFER_BIT: 9,
@@ -73,9 +73,9 @@ function fakeGl() {
     enableVertexAttribArray() {},
     vertexAttribPointer() {},
     useProgram() {},
-    getUniformLocation: () => ({}),
+    getUniformLocation: (_prog, name) => ({ name }),
     uniform2f() {},
-    uniform1f() {},
+    uniform1f(loc, value) { if (loc?.name) calls.uniform1f.set(loc.name, value); },
     uniform1i(_loc, value) { calls.uniform1i.push(value); },
     uniform4fv(_loc, value) { calls.colors = Array.from(value); },
     clearColor() {},
@@ -250,14 +250,14 @@ test('输入框配色跟随自己的设置：极光换成青→紫→粉，gemin
 
 test('输入框流光与侧栏同色同名，动效按输入框自己的样式映射到着色器模式', async () => {
   const sidebar = await import('../lib/native-sidebar-monitor.js');
-  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: 'dual' } });
+  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: 'silk' } });
   assert.deepEqual(JSON.parse(JSON.stringify(fixture.paletteHex)), JSON.parse(JSON.stringify(sidebar.AGY_SB_PALETTE_COLORS)), '两处配色表必须一致');
   const first = fixture.raf.calls[0];
   fixture.raf.run(first, 16);
-  assert.equal(fixture.glCalls.uniform1i[0], 1, 'dual 对应模式 1');
+  assert.equal(fixture.glCalls.uniform1i[0], 1, 'silk 对应模式 1');
   fixture.beam.dispose();
 
-  const modes = { sweep: 0, dual: 1, glow: 2, breath: 3, sparkle: 4, wave: 5 };
+  const modes = { prism: 0, silk: 1, comet: 2, orbit: 3, frost: 4, chrome: 5 };
   for (const [style, mode] of Object.entries(modes)) {
     const f = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: style } });
     f.raf.run(f.raf.calls[0], 16);
@@ -266,25 +266,126 @@ test('输入框流光与侧栏同色同名，动效按输入框自己的样式�
   }
 });
 
-test('输入框流光只读自己的设置，侧栏动效与配色不影响它', () => {
+test('输入框流光只读自己的设置，侧栏动效与配色不影响它，旧样式名回落默认 prism', () => {
   const fixture = setup({
     withGl: true,
     running: [{ id: 'c1', status: 'running' }],
-    options: { enabled: true, composerBeam: true, composerBeamStyle: 'sweep', composerBeamPalette: 'gemini', sidebarBeamStyle: 'sparkle', sidebarBeamPalette: 'sakura' },
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'prism', composerBeamPalette: 'gemini', sidebarBeamStyle: 'frost', sidebarBeamPalette: 'sakura' },
   });
   fixture.raf.run(fixture.raf.calls[0], 16);
-  assert.equal(fixture.glCalls.uniform1i[0], 0, '侧栏 sparkle 不影响输入框模式');
+  assert.equal(fixture.glCalls.uniform1i[0], 0, '侧栏 frost 不影响输入框模式');
   const near = (a, b) => Math.abs(a - b) < 0.01;
   assert.ok(near(fixture.glCalls.colors[0], 0x42 / 255), '侧栏樱粉不影响输入框配色');
   fixture.beam.dispose();
 
+  const legacy = setup({
+    withGl: true,
+    running: [{ id: 'c1', status: 'running' }],
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'sweep' },
+  });
+  legacy.raf.run(legacy.raf.calls[0], 16);
+  assert.equal(legacy.glCalls.uniform1i[0], 0, '旧样式名回落到 prism (模式 0)');
+  legacy.beam.dispose();
+
   const css = setup({
     withGl: false,
     running: [{ id: 'c1', status: 'running' }],
-    options: { enabled: true, composerBeam: true, composerBeamStyle: 'wave', composerBeamPalette: 'ocean', sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora' },
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'chrome', composerBeamPalette: 'ocean', sidebarBeamStyle: 'silk', sidebarBeamPalette: 'aurora' },
   });
   const fallback = css.card.querySelector('.agy-composer-beam-fallback');
   assert.equal(fallback.getAttribute('data-agy-cb-palette'), 'ocean');
-  assert.equal(fallback.getAttribute('data-agy-cb-style'), 'wave');
+  assert.equal(fallback.getAttribute('data-agy-cb-style'), 'chrome');
   css.beam.dispose();
+});
+
+test('运行后支持 320ms 平滑淡入与淡出收尾，淡出归零后自动隐藏并停止 RAF', () => {
+  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }] });
+  let ts = 100;
+  for (let i = 0; i < 6; i++) {
+    fixture.raf.run(fixture.raf.calls.at(-1), ts);
+    ts += 100;
+  }
+  assert.equal(fixture.glCalls.uniform1f.get('u_fade'), 1, '运行足够时长后淡入至 1');
+
+  fixture.setRunning([]);
+  fixture.beam.sync();
+  assert.equal(fixture.raf.pending.size, 1, '已渲染可见时停止会先走淡出收尾');
+  assert.notEqual(fixture.card.querySelector('.agy-composer-beam').style.display, 'none');
+
+  fixture.raf.run(fixture.raf.calls.at(-1), ts);
+  ts += 100;
+  const midFade = fixture.glCalls.uniform1f.get('u_fade');
+  assert.ok(midFade > 0 && midFade < 1, `淡出中 u_fade 处于 (0,1)，实际 ${midFade}`);
+
+  for (let i = 0; i < 6 && fixture.raf.pending.size > 0; i++) {
+    fixture.raf.run(fixture.raf.calls.at(-1), ts);
+    ts += 100;
+  }
+  assert.equal(fixture.raf.pending.size, 0, '淡出归零后停止 RAF');
+  assert.equal(fixture.card.querySelector('.agy-composer-beam').style.display, 'none', '淡出归零后隐藏画布');
+  fixture.beam.dispose();
+});
+
+test('暗色主题检测同时兼容 html.dark 与 data-agy-theme=midnight', () => {
+  const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }] });
+  fixture.raf.run(fixture.raf.calls.at(-1), 16);
+  assert.equal(fixture.glCalls.uniform1f.get('u_dark'), 0);
+  fixture.doc.documentElement.setAttribute('data-agy-theme', 'midnight');
+  fixture.raf.run(fixture.raf.calls.at(-1), 32);
+  assert.equal(fixture.glCalls.uniform1f.get('u_dark'), 1);
+  fixture.beam.dispose();
+});
+
+test('createComposerBeamPreview 共享单个 RAF 驱动多张卡片，支持热切配色与完整清理', () => {
+  const documentElement = element('html');
+  documentElement.classList = { contains: () => false };
+  const head = element('head');
+  const glList = [];
+  const doc = {
+    documentElement,
+    head,
+    hidden: false,
+    createElement(tag) {
+      const el = element(tag);
+      if (tag === 'canvas') {
+        const glx = fakeGl();
+        glList.push(glx);
+        el.getContext = () => glx.gl;
+      }
+      return el;
+    },
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = { addEventListener() {}, removeEventListener() {} };
+  const raf = makeRaf();
+  const cards = ['prism', 'silk', 'chrome'].map(style => {
+    const el = element('div');
+    el.getBoundingClientRect = () => ({ width: 240, height: 64 });
+    return { style, el };
+  });
+  const context = vm.createContext({ console });
+  vm.runInContext(`${code}\nglobalThis.createComposerBeamPreview = createComposerBeamPreview;`, context);
+  const preview = context.createComposerBeamPreview({
+    document: doc,
+    window: win,
+    cards,
+    palette: 'gemini',
+    requestAnimationFrame: raf.request,
+    cancelAnimationFrame: raf.cancel,
+  });
+
+  assert.equal(raf.calls.length, 1, '多张卡片只启动一个共享 RAF');
+  raf.run(raf.calls[0], 16);
+  assert.deepEqual(glList.map(g => g.calls.uniform1i[0]), [0, 1, 5], '三张卡片分别按 prism / silk / chrome 渲染');
+
+  preview.setPalette('aurora');
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  assert.ok(glList.every(g => near(g.calls.colors[0], 0.133)), '切换配色后全部预览卡同步换色');
+
+  preview.dispose();
+  assert.equal(raf.pending.size, 0, 'dispose 停止共享 RAF');
+  assert.ok(cards.every(c => c.el.children.length === 0), 'dispose 移除所有预览画布');
+  assert.equal(head.children.length, 0, 'dispose 清理自建样式表');
 });

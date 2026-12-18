@@ -3352,7 +3352,7 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
     'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize', 'agy-setting-row-theme',
     'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
     'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch',
-    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamStyle', 'agy-setting-row-composerBeamPalette'
+    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamPalette'
   ]);
   const pinRow = rows[rowIds.indexOf('agy-setting-row-pinOverview')];
   assert.equal(pinRow.props.label, '窄窗口固定概览面板');
@@ -3900,6 +3900,9 @@ test('Page Settings panels prevent flex-shrink clipping on direct children', () 
   assert.match(panelsSrc, /(?:^|\n)\s*\.pt-settings-panel>\*\{box-sizing:border-box;flex:none;width:100%\}/);
   assert.match(panelsSrc, /\.pt-page \.pt-settings-panel>\*\{max-width:var\(--pt-page-width\);margin-inline:auto\}/);
   assert.match(panelsSrc, /\.pt-settings,\.pt-settings-panel\{flex:1;min-width:0;min-height:0\}/);
+  // 设置页直接挂在 .pt-settings 下，必须自身可滚动且直接子项不压缩，避免底部「工作时输入框流光」等选项被裁切
+  assert.match(panelsSrc, /\.pt-page \.pt-settings\{[^}]*overflow:auto/);
+  assert.match(panelsSrc, /\.pt-page \.pt-settings>\*\{[^}]*flex:none/);
 });
 
 test('same-version bundleHash mismatch disposes and re-initializes native-ui and native-client, while identical bundleHash stays idempotent', () => {

@@ -32,11 +32,11 @@ test('DEFAULT_SETTINGS has exactly the twenty retained keys with their defaults'
     responseBranch: true,
     localizeHostUi: true,
     sidebarBeam: true,
-    sidebarBeamStyle: 'sweep',
+    sidebarBeamStyle: 'prism',
     sidebarBeamPalette: 'gemini',
     sidebarStatusPill: true,
     composerBeam: true,
-    composerBeamStyle: 'sweep',
+    composerBeamStyle: 'prism',
     composerBeamPalette: 'gemini'
   });
   assert.equal(Object.isFrozen(DEFAULT_SETTINGS), true);
@@ -168,7 +168,7 @@ test('localizeHostUi toggle persists and reset restores it', t => {
 
 test('侧栏与输入框的动效、配色各自只接受内置取值，非法值回落默认', t => {
   const { file, store } = withStore(t, 'agy-sb-style-');
-  for (const style of ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']) {
+  for (const style of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome']) {
     assert.equal(store.set({ sidebarBeamStyle: style }).sidebarBeamStyle, style);
     assert.equal(store.set({ composerBeamStyle: style }).composerBeamStyle, style);
   }
@@ -178,23 +178,23 @@ test('侧栏与输入框的动效、配色各自只接受内置取值，非法�
   }
   assert.equal(store.set({ sidebarStatusPill: false }).sidebarStatusPill, false);
   // 两套设置互不联动：
-  store.set({ sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora' });
-  store.set({ composerBeamStyle: 'wave', composerBeamPalette: 'ocean' });
+  store.set({ sidebarBeamStyle: 'silk', sidebarBeamPalette: 'aurora' });
+  store.set({ composerBeamStyle: 'chrome', composerBeamPalette: 'ocean' });
   const both = store.get();
-  assert.equal(both.sidebarBeamStyle, 'glow');
+  assert.equal(both.sidebarBeamStyle, 'silk');
   assert.equal(both.sidebarBeamPalette, 'aurora');
-  assert.equal(both.composerBeamStyle, 'wave');
+  assert.equal(both.composerBeamStyle, 'chrome');
   assert.equal(both.composerBeamPalette, 'ocean');
-  for (const bad of ['', 'halo', 'Glow', true, 1, null]) {
+  for (const bad of ['', 'halo', 'sweep', 'Prism', true, 1, null]) {
     assert.throws(() => store.set({ sidebarBeamStyle: bad }), /设置选项无效/, JSON.stringify(bad));
     assert.throws(() => store.set({ sidebarBeamPalette: bad }), /设置选项无效/, JSON.stringify(bad));
     assert.throws(() => store.set({ composerBeamStyle: bad }), /设置选项无效/, JSON.stringify(bad));
     assert.throws(() => store.set({ composerBeamPalette: bad }), /设置选项无效/, JSON.stringify(bad));
   }
   assert.throws(() => store.set({ sidebarStatusPill: 'yes' }), /设置选项无效/);
-  writeFileSync(file, JSON.stringify({ sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon', composerBeamStyle: 'halo', composerBeamPalette: 'neon' }));
-  assert.equal(store.get().sidebarBeamStyle, 'sweep');
+  writeFileSync(file, JSON.stringify({ sidebarBeamStyle: 'sweep', sidebarBeamPalette: 'neon', composerBeamStyle: 'halo', composerBeamPalette: 'neon' }));
+  assert.equal(store.get().sidebarBeamStyle, 'prism');
   assert.equal(store.get().sidebarBeamPalette, 'gemini');
-  assert.equal(store.get().composerBeamStyle, 'sweep');
+  assert.equal(store.get().composerBeamStyle, 'prism');
   assert.equal(store.get().composerBeamPalette, 'gemini');
 });

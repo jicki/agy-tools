@@ -217,13 +217,13 @@ function titledRow(id) {
 test('动效与配色写到行属性上，非法值回落默认', () => {
   const r = row('c1');
   const adapter = { runningConversations: () => [{ id: 'c1', status: 'running' }], unreadConversations: () => [] };
-  const settings = { enabled: true, sidebarBeam: true, sidebarBeamStyle: 'glow', sidebarBeamPalette: 'aurora' };
+  const settings = { enabled: true, sidebarBeam: true, sidebarBeamStyle: 'silk', sidebarBeamPalette: 'aurora' };
   const { monitor } = load(makeDoc([r]), adapter, { settings });
-  assert.equal(r.getAttribute('data-agy-sb-style'), 'glow');
+  assert.equal(r.getAttribute('data-agy-sb-style'), 'silk');
   assert.equal(r.getAttribute('data-agy-sb-palette'), 'aurora');
   Object.assign(settings, { sidebarBeamStyle: 'halo', sidebarBeamPalette: 'neon' });
   monitor.sync();
-  assert.equal(r.getAttribute('data-agy-sb-style'), 'sweep');
+  assert.equal(r.getAttribute('data-agy-sb-style'), 'prism');
   assert.equal(r.getAttribute('data-agy-sb-palette'), 'gemini');
   monitor.dispose();
   assert.equal(r.getAttribute('data-agy-sb-style'), null, 'dispose 清掉样式属性');
@@ -270,7 +270,7 @@ test('找不到标题容器时不插标签，避免压住行尾按钮', () => {
 
 test('六种运行态动效与六套配色都有样式、标签与合法的三色定义', async () => {
   const mod = await import('../lib/native-sidebar-monitor.js');
-  assert.deepEqual([...mod.AGY_SB_STYLES], ['sweep', 'glow', 'dual', 'breath', 'sparkle', 'wave']);
+  assert.deepEqual([...mod.AGY_SB_STYLES], ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome']);
   assert.deepEqual([...mod.AGY_SB_PALETTES], ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald']);
   for (const style of mod.AGY_SB_STYLES) assert.ok(mod.AGY_SB_STYLE_LABELS[style], `${style} 有中文标签`);
   for (const palette of mod.AGY_SB_PALETTES) {
@@ -280,15 +280,16 @@ test('六种运行态动效与六套配色都有样式、标签与合法的三�
     for (const hex of colors) assert.match(hex, /^#[0-9A-F]{6}$/i);
     assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-palette="${palette}"]{--agy-sb-c1:${colors[0]}`), `${palette} 的变量已写入样式`);
   }
-  for (const key of ['agy-sb-sweep-rev', 'agy-sb-waverun', 'agy-sb-breath', 'agy-sb-sparkle']) {
+  for (const key of ['agy-sb-prism', 'agy-sb-silk', 'agy-sb-comet', 'agy-sb-orbit-fwd', 'agy-sb-orbit-rev', 'agy-sb-frost', 'agy-sb-chrome']) {
     assert.ok(mod.AGY_SB_STYLE.includes(`@keyframes ${key}`), `${key} 动画存在`);
   }
-  for (const style of ['dual', 'breath', 'sparkle', 'wave']) {
+  for (const style of ['silk', 'comet', 'orbit', 'frost', 'chrome']) {
     assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-style="${style}"]`), `${style} 有专属规则`);
   }
-  assert.equal(mod.resolveSidebarStyle('wave'), 'wave');
+  assert.equal(mod.resolveSidebarStyle('chrome'), 'chrome');
   assert.equal(mod.resolveSidebarPalette('emerald'), 'emerald');
-  assert.equal(mod.resolveSidebarStyle('halo'), 'sweep');
+  assert.equal(mod.resolveSidebarStyle('halo'), 'prism');
+  assert.equal(mod.resolveSidebarStyle('sweep'), 'prism');
   assert.equal(mod.resolveSidebarPalette('neon'), 'gemini');
 });
 
