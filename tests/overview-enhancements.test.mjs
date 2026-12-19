@@ -973,7 +973,7 @@ test('设置页在有降级项时提示受影响的功能，没有时不显示',
   assert.equal(clean.find(clean.renderSettings(), 'agy-client-warning'), null, '已验证版本不提示');
   clean.dispose();
 
-  const unverified = createOverviewHarness(null, { language: 'zh-CN' }, { clientWarning: '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.41.99），按兼容模式运行' });
+  const unverified = createOverviewHarness(null, { language: 'zh-CN' }, { clientWarning: '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.42.99），按兼容模式运行' });
   const warn = unverified.collectText(unverified.find(unverified.renderSettings(), 'agy-client-warning'));
   assert.ok(warn.includes('2.99.0 未经验证') && warn.includes('compat-check'));
   unverified.dispose();

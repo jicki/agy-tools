@@ -41,13 +41,13 @@ test('软门禁：越界版本照常解析，核心组件缺失时挂停用占�
   assert.equal(ctx.__agyCompatibilityError, undefined, '原因已并入占位对象');
   assert.equal(ctx.__agyNativeBootPending, undefined);
   assert.equal(ctx.__agyClientGate, undefined);
-  assert.equal(ctx.__agyClientWarning, '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.41.99），按兼容模式运行');
+  assert.equal(ctx.__agyClientWarning, '当前客户端 2.99.0 未经验证（已验证 2.33.0–2.42.99），按兼容模式运行');
   assert.ok(warnings.some(w => w.includes('未经验证')));
   assert.ok(warnings.some(w => w.includes('界面增强已停用')));
 });
 
 test('区间内版本核心组件缺失：保持原有兼容性报错，不挂占位（对照组）', () => {
-  const { ctx } = bootIn('2.41.1');
+  const { ctx } = bootIn('2.42.0');
   assert.equal(ctx.__agyPowertools, undefined);
   assert.equal(ctx.__agyClientWarning, undefined);
   assert.match(String(ctx.__agyCompatibilityError || ''), /^Antigravity compatibility:/);
@@ -106,7 +106,7 @@ test('nativeSource 入口守卫与巡检使用同一判断', () => {
 });
 
 test('evaluateClientGate：软门禁只提示不拦截', () => {
-  assert.deepEqual(evaluateClientGate(ua('2.41.1')), { clientVersion: '2.41.1', supported: true, verified: true, warning: '' });
+  assert.deepEqual(evaluateClientGate(ua('2.42.0')), { clientVersion: '2.42.0', supported: true, verified: true, warning: '' });
   const out = evaluateClientGate(ua('2.99.0'));
   assert.equal(out.supported, true, '越界也继续尝试');
   assert.equal(out.verified, false);

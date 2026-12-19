@@ -4,7 +4,7 @@
     "main.mjs"
   ],
   "env": {
-    "AGY_TOOLS_VERSION": "3.1.0",
+    "AGY_TOOLS_VERSION": "3.1.1",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",

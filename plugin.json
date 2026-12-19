@@ -1,7 +1,7 @@
 {
   "name": "agy-tools",
   "displayName": "agy-tools",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Native UI enhancements, Codex-style stage updates and compact layout, session branching, context telemetry, and usage dashboard for Antigravity 2.0.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

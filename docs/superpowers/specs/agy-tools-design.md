@@ -194,7 +194,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 ## 7. 兼容性与风险
 
-- **版本门禁（软门禁）**：已验证 Antigravity 2.33–2.41。越界时照常解析指纹：核心组件齐全就按兼容模式运行，经 `__agyClientWarning`、`/health.clientWarning` 与设置页提示「未验证」；核心组件缺失时挂停用占位（`supported:false`），原因合并为「版本未验证 + 缺失组件」，巡检不会反复重注入。版本号不可解析时视为已验证。`AGY_TOOLS_FORCE_UI=1` 视为已验证，失败时保留原始兼容性错误。
+- **版本门禁（软门禁）**：已验证 Antigravity 2.33–2.42。越界时照常解析指纹：核心组件齐全就按兼容模式运行，经 `__agyClientWarning`、`/health.clientWarning` 与设置页提示「未验证」；核心组件缺失时挂停用占位（`supported:false`），原因合并为「版本未验证 + 缺失组件」，巡检不会反复重注入。版本号不可解析时视为已验证。`AGY_TOOLS_FORCE_UI=1` 视为已验证，失败时保留原始兼容性错误。
 - **语义插入点**：会话行、输入框、输入框锚点、概览容器、标题栏按候选列表解析（testid 优先，结构与可访问性特征兜底），校验不通过则继续尝试下一候选。
 - **分级降级**：函数指纹分为核心（HC、IC、JC、Uy、dq）与可降级两类。核心缺失整体停用；可降级组件缺失或匹配不唯一时，改用简易替代件，并记录到 `__agyNativeDegraded` 与 sidecar `/health`，设置页顶部提示受影响的功能。
 - **热更新**：覆盖安装时，运行中的 Antigravity 会用新代码重启 sidecar 并重新注入；`install.mjs` 通过 `confirmActivation` 等待新版本健康并比对 bundleHash 后再提示「已生效」，未生效时自动运行兼容体检；沙箱安装（`--home`）跳过确认。
