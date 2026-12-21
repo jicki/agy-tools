@@ -326,13 +326,16 @@ test('运行后支持 320ms 平滑淡入与淡出收尾，淡出归零后自动�
   fixture.beam.dispose();
 });
 
-test('暗色主题检测同时兼容 html.dark 与 data-agy-theme=midnight', () => {
+test('暗色主题检测跟随宿主 html.dark 类切换', () => {
   const fixture = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }] });
   fixture.raf.run(fixture.raf.calls.at(-1), 16);
   assert.equal(fixture.glCalls.uniform1f.get('u_dark'), 0);
-  fixture.doc.documentElement.setAttribute('data-agy-theme', 'midnight');
+  fixture.doc.documentElement.classList = { contains: name => name === 'dark' };
   fixture.raf.run(fixture.raf.calls.at(-1), 32);
   assert.equal(fixture.glCalls.uniform1f.get('u_dark'), 1);
+  fixture.doc.documentElement.classList = { contains: () => false };
+  fixture.raf.run(fixture.raf.calls.at(-1), 48);
+  assert.equal(fixture.glCalls.uniform1f.get('u_dark'), 0);
   fixture.beam.dispose();
 });
 
@@ -388,4 +391,63 @@ test('createComposerBeamPreview 共享单个 RAF 驱动多张卡片，支持热�
   assert.equal(raf.pending.size, 0, 'dispose 停止共享 RAF');
   assert.ok(cards.every(c => c.el.children.length === 0), 'dispose 移除所有预览画布');
   assert.equal(head.children.length, 0, 'dispose 清理自建样式表');
+});
+
+test('createComposerBeamPreview 支持 2D+单离屏 WebGL 共享分发与动态 setItems 增删', () => {
+  const documentElement = element('html');
+  documentElement.classList = { contains: () => false };
+  const head = element('head');
+  let webglContexts = 0;
+  let drawImages = 0;
+  const doc = {
+    documentElement,
+    head,
+    hidden: false,
+    createElement(tag) {
+      const el = element(tag);
+      if (tag === 'canvas') {
+        el.getContext = type => {
+          if (type === '2d') return { clearRect() {}, drawImage() { drawImages += 1; } };
+          if (type === 'webgl' || type === 'experimental-webgl') { webglContexts += 1; return fakeGl().gl; }
+          return null;
+        };
+      }
+      return el;
+    },
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = { addEventListener() {}, removeEventListener() {} };
+  const raf = makeRaf();
+  const rowA = element('div'), rowB = element('div');
+  rowA.getBoundingClientRect = () => ({ width: 220, height: 36 });
+  rowB.getBoundingClientRect = () => ({ width: 220, height: 36 });
+  const context = vm.createContext({ console });
+  vm.runInContext(`${code}\nglobalThis.createComposerBeamPreview = createComposerBeamPreview;`, context);
+  const renderer = context.createComposerBeamPreview({
+    document: doc,
+    window: win,
+    pad: 4,
+    markAttr: 'data-agy-sb-gl',
+    useFallback: false,
+    requestAnimationFrame: raf.request,
+    cancelAnimationFrame: raf.cancel,
+  });
+
+  renderer.setItems([{ el: rowA, style: 'frost', palette: 'gemini' }, { el: rowB, style: 'chrome', palette: 'aurora' }]);
+  assert.equal(webglContexts, 1, '两行共用同一个离屏 WebGL Context');
+  assert.equal(rowA.getAttribute('data-agy-sb-gl'), 'true');
+  assert.equal(rowB.getAttribute('data-agy-sb-gl'), 'true');
+  raf.run(raf.calls[0], 16);
+  assert.equal(drawImages, 2, '每行均从离屏 WebGL 拷贝到自身 2D 画布');
+
+  renderer.setItems([{ el: rowB, style: 'prism', palette: 'ocean' }]);
+  assert.equal(rowA.getAttribute('data-agy-sb-gl'), null, '移除的行清除 WebGL 标记');
+  assert.equal(rowA.children.length, 0, '移除的行卸载画布');
+
+  renderer.setItems([]);
+  assert.equal(raf.pending.size, 0, '清空条目后停止 RAF');
+  assert.equal(rowB.getAttribute('data-agy-sb-gl'), null);
+  renderer.dispose();
 });

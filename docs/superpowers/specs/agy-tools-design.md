@@ -29,7 +29,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 
 > `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。判定条件是端口缺失持续 `MISSING_DEBUG_PORT_GRACE_MS`（30 秒），不是固定轮询次数。
 
-**注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-themes.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
+**注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
 
 > 前十个文件被 `nativeSource()`（`lib/native-host.mjs:590-598`）拼进同一个 IIFE，共享闭包作用域，任删其一都要同步拼接表与 `lib/package.mjs:22` 的必需清单。
 > `lib/sidecar-ui.mjs` 不可删：`sidecars/inspector/sidecar.json` 的 `entrypoint` 指向它承载的 aux pane 页面，宿主按此拉起 sidecar；本版把它收缩为承载 CDP 注入脚本的最小页面，不保留上游的独立面板内容。
@@ -145,17 +145,6 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 - 两项动效各由一个布尔设置控制（`sidebarBeam`、`composerBeam`，默认开启），动效与配色各由独立设置决定：侧栏用 `sidebarBeamStyle` / `sidebarBeamPalette`（另有 `sidebarStatusPill`），输入框用 `composerBeamStyle` / `composerBeamPalette`，取值同为 `sweep`/`glow`/`dual`/`breath`/`sparkle`/`wave` 与 `gemini`/`aurora`/`sunset`/`ocean`/`sakura`/`emerald`，两套互不影响。WebGL 路径逐帧上传所选三色，CSS 退化路径按 `data-agy-cb-palette` / `data-agy-cb-style` 切换变量与动画。
 - **不做**：3D 任务进度粒子球、流光速度/粗细调节、侧栏运行中会话分组、侧栏标题日期前缀、任务栏未读计数、后台会话系统通知（宿主 `WebNotificationService` 已覆盖完成与待确认两类事件）。
 
-### 4.6 主题预设
-
-- `lib/native-themes.js`（与 `native-fonts.js` 同级，被 `nativeSource()` 拼进同一 IIFE）提供 `AGY_THEMES` / `AGY_THEME_LABELS` / `resolveTheme()` / `buildThemeCss()`；设置值为 `auto`（默认）、`warm`、`morandi`、`midnight`、`forest`，未知值一律回落 `auto`。
-- **作用域约束**：生成的 CSS 只写作 `html[data-agy-theme="<预设>"] :is([data-agy-powertools-root], .pt-page, .agy-quick-card, .agy-composer-beam, …)`，在插件容器上**重新定义** `--background`、`--card`、`--foreground`、`--muted-foreground`、`--border`、`--secondary`、`--primary`、`--sidebar-muted`、`--popover` 等变量，靠 CSS 变量的子树下传生效。**不得**出现 `:root`，也**不得**用 `document.documentElement.style.setProperty` 改宿主的这些变量——那会把 Antigravity 原生界面一起改色。`tests/themes.test.mjs` 对这两条做回归断言。
-- `auto` 返回空字符串并移除 `data-agy-theme`，配色完全沿用宿主（含宿主自身的浅色/暗色切换）。
-- 渲染端（`native-ui.js`）维护一个 `#agy-tools-theme` `<style>`，与字号样式并列；`applyTheme()` 在初始化、`acceptSettings` 与 `dispose()` 里同步属性与样式内容。
-- 正文与次要文字的每组预设对比度 ≥ 4.5:1，由测试按 WCAG 相对亮度校验。
-- 会被 portal 到 `document.body` 的插件浮层（`.pt-popover-card`、`.pt-tip-pop`、`.pt-burn-pop`）同样列入选择器，否则午夜预设下正文变了、浮层还是宿主的浅色。
-- 适配：计划徽章与来源标签原本各写一套浅色 + `.dark` 覆盖，改为由色相经 `color-mix()` 与 `--card` / `--foreground` / `--border` 推导，宿主 `.dark` 类不再参与；状态色（琥珀、红、绿）与 gemini 三色流光的固定值保留。
-- **不做**：自定义配色、修改宿主变量、按会话覆盖主题。
-
 ## 5. 配置
 
 `plugin_data/agy-tools/settings.json`，扁平 JSON，白名单校验，未知键拒绝。
@@ -164,7 +153,6 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 |---|---|---|
 | `enabled` | `true` | 插件总开关 |
 | `fontSize` | `15` | 12–18 px |
-| `theme` | `auto` | 插件界面主题：`auto` / `warm` / `morandi` / `midnight` / `forest` |
 | `compact` | `true` | 紧凑排版 |
 | `contextRing` | `true` | 输入框上下文百分比 |
 | `speedStats` | `true` | 输入框 tok/s |

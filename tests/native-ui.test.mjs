@@ -9,8 +9,7 @@ const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const compatCode=readFileSync(new URL('../lib/native-compat.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const sidebarCode=readFileSync(new URL('../lib/native-sidebar-monitor.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
-const themesCode = readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
-const source = `${fontsCode}\n${themesCode}\n${anchorsCode}\n${compatCode}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
+const source = `${fontsCode}\n${anchorsCode}\n${compatCode}\n${readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8')}`;
 
 function page(ready = false) {
   const callbacks = new Map();
@@ -51,9 +50,9 @@ test('new-document injection waits for head and body and initializes exactly onc
   p.callbacks.get('DOMContentLoaded')[0]();
   assert.equal(p.context.__agyPowertools.status.healthy, true);
   assert.equal(p.context.__agyPowertoolsPending, undefined);
-  assert.equal(p.nodes.length, 3);
+  assert.equal(p.nodes.length, 2);
   vm.runInContext(source, p.context);
-  assert.equal(p.nodes.length, 3);
+  assert.equal(p.nodes.length, 2);
 });
 
 test('already-loaded injection initializes without waiting and disposes cleanly', () => {
@@ -986,8 +985,8 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
   });
   vm.runInContext(source, ctx);
 
-  // Lazy creation: densityStyle, fontSizeStyle and themeStyle exist at boot; the tooltip CSS carries both light and .dark rules
-  assert.equal(created.length, 3);
+  // Lazy creation: densityStyle and fontSizeStyle exist at boot; the tooltip CSS carries both light and .dark rules
+  assert.equal(created.length, 2);
   assert.match(created[0].textContent, /\.pt-tip-pop\{[^}]*background:var\(--card\)[^}]*color:var\(--foreground\)/);
   assert.match(created[0].textContent, /\.dark \.pt-tip-pop\{/);
   assert.match(created[0].textContent, /\.pt-tip-pop\[data-mono=true\]\{/);
@@ -1015,7 +1014,7 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
 
   // Cold hover waits for 180ms intent delay before creating/opening the portal
   fire('pointerover', { target: trailNode });
-  assert.equal(created.length, 3);
+  assert.equal(created.length, 2);
   const tipTimer = timers.find(t => !t.cleared && t.ms === 180);
   assert.ok(tipTimer);
   tipTimer.fn();
@@ -1053,7 +1052,7 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
 });
 
 test('native-panels and native-ui replace raw HTML/SVG title tooltips with theme-adaptive data-pt-tip attributes', () => {
-  const panelsSrc = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsSrc = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const uiSrc = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
   assert.equal(panelsSrc.includes("h('title'"), false);
   assert.match(panelsSrc, /pt-trail-node'[^\n]*'data-pt-tip':call\.detail\|\|call\.label,'data-pt-tip-mono':call\.detail\?'true':undefined,'data-pt-tip-place':'left'/);
@@ -1410,7 +1409,7 @@ test('pure /compact metadata stays right-aligned under the matching user step th
 
 
 test('management Page scrolls within its tab viewport, keeps its header fixed, and resets scroll on tab switch', () => {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const styles = [];
   const states = [];
   const refs = [];
@@ -2739,7 +2738,7 @@ test('duration carries >= 1h and tokens carry >= 1e9 to B across SessionStatsDet
 });
 
 test('QuickPopover tracks available width and preserves its content and width during dismissal', () => {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const styles = [];
   const states = [];
   const effects = [];
@@ -3246,7 +3245,7 @@ test('Issue #114: pinOverview keeps Overview docked in narrow windows, mounts in
 });
 
 test('Issue #114: Settings panel renders two groups and places pinOverview below keepOverviewOpen under Stats', () => {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const hookStore = new Map();
   let curHooks = [];
   let stateIdx = 0;
@@ -3342,18 +3341,19 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
   };
   const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
 
-  // Render Settings -> two groups only (Appearance, Stats); pinOverview sits right after keepOverviewOpen
+  // Render Settings -> two groups (Appearance, Stats); pinOverview sits right after keepOverviewOpen
   const tree = renderTree(React.createElement(panels.Settings));
   const sections = findAll(tree, n => n.type === 'section');
   assert.deepEqual(sections.map(sec => sec.props.title), ['外观', '统计']);
   const rows = findAll(tree, n => n.type === 'row' && typeof n.props?.['data-testid'] === 'string');
   const rowIds = rows.map(r => r.props['data-testid']);
   assert.deepEqual(rowIds, [
-    'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize', 'agy-setting-row-theme',
+    'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize',
     'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
     'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch',
     'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamPalette'
   ]);
+  assert.equal(findById(tree, 'agy-theme-gallery'), null, '已移除设置页主题画廊');
   const pinRow = rows[rowIds.indexOf('agy-setting-row-pinOverview')];
   assert.equal(pinRow.props.label, '窄窗口固定概览面板');
   assert.equal(pinRow.props.description, '默认关闭。开启后在窗口缩窄时保持右侧概览侧停不自动隐藏，也可点概览右上角图钉快速切换。');
@@ -3868,7 +3868,7 @@ test('Requests table formats timestamps as 19-char YYYY-MM-DD HH:mm:ss across lo
     Uy: props => ({ type: 'button', props, children: props.children || [] }),
     dq: props => ({ type: 'icon', props, children: [] })
   });
-  vm.runInContext(fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync('lib/native-panels.js', 'utf8'), ctx);
+  vm.runInContext(fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync('lib/native-panels.js', 'utf8'), ctx);
 
   const expand = node => !node || typeof node !== 'object' ? node : Array.isArray(node) ? node.map(expand) : typeof node.type === 'function' ? expand(node.type({ ...(node.props || {}), children: node.children })) : { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
   const findByTestId = (node, id) => !node || typeof node !== 'object' ? null : Array.isArray(node) ? node.reduce((hit, n) => hit || findByTestId(n, id), null) : node.props?.['data-testid'] === id ? node : findByTestId(node.children, id);
@@ -3958,7 +3958,7 @@ test('same-version bundleHash mismatch disposes and re-initializes native-ui and
 });
 
 test('Overview model statistics table displays Avg TTFT column after Cache hit with buffered-tail filtering, zh-CN headers, and dash for missing samples', () => {
-  const panelsSrc = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsSrc = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardSrc = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/\bexport\s+/g, '');
   const i18nSrc = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
   const now = Date.now();
@@ -6068,4 +6068,42 @@ test('syncSettings writes through settings.set so a change survives a restart', 
   assert.equal(p.context.__agyPowertools.settings.fontSize, 12);
 
   p.context.__agyPowertools.dispose();
+});
+
+test('boot cleans up any stale theme style and data-agy-theme attributes left by older bundles', () => {
+  const p = page(true);
+  let removedStyle = false;
+  const staleStyle = { remove() { removedStyle = true; } };
+  const removedAttrs = [];
+  const staleSurface = { removeAttribute(name) { removedAttrs.push(name); } };
+  p.document.documentElement.toggleAttribute('data-agy-theme', true);
+  p.document.querySelector = sel => (sel === '#agy-tools-theme' ? staleStyle : null);
+  p.document.querySelectorAll = sel => (sel === '[data-agy-theme-surface]' ? [staleSurface] : []);
+
+  vm.runInContext(source, p.context);
+
+  assert.equal(removedStyle, true, '启动时应移除残留的 #agy-tools-theme 样式表');
+  assert.equal(p.document.documentElement.hasAttribute('data-agy-theme'), false, '启动时应移除残留的 data-agy-theme 属性');
+  assert.deepEqual(removedAttrs, ['data-agy-theme-surface'], '启动时应清理残留的 data-agy-theme-surface 标记');
+  assert.equal(p.nodes.some(n => n?.id === 'agy-tools-theme'), false, '不再创建 #agy-tools-theme 样式表');
+  p.context.__agyPowertools.dispose();
+});
+
+test('densityStyle enhances selected sidebar conversation row with light/dark ice-blue tint, running overlay harmonization, elevated indicator, and frosted status pill', () => {
+  const p = page(true);
+  vm.runInContext(source, p.context);
+  const density = p.nodes.find(n => n?.dataset?.agyDensityStyle === '');
+  assert.ok(density, 'densityStyle 必须存在');
+  const css = String(density.textContent || '');
+  assert.match(css, /html\[data-agy-keep-outline\] body\[data-agy-theme\] \.agy-sidebar-row\[data-selected="true"\][\s\S]*8\.5%,#FFFFFF[\s\S]*--row-bg:var\(--agy-sel-bg\)!important/);
+  assert.match(css, /html\[data-agy-keep-outline\] body\[data-agy-theme\]:is\(\.dark,\.theme-dark\) \.agy-sidebar-row\[data-selected="true"\][\s\S]*16%,var\(--sidebar,#141418\)/);
+  assert.match(css, /\[data-selected="true"\]\[data-agy-sb-running="true"\][\s\S]*5%,#FFFFFF[\s\S]*box-shadow:none/);
+  assert.match(css, /\[data-selected="true"\]::before\{[^}]*left:3px;[^}]*width:2\.5px;height:50%;border-radius:999px;[^}]*z-index:4/);
+  assert.match(css, /\[data-selected="true"\]\[data-agy-sb-running="true"\]::before\{background:var\(--agy-sb-c1/);
+  assert.match(css, /\[data-selected="true"\]\[data-agy-sb-running="true"\]\[data-agy-sb-tone="waiting"\]::before\{background:var\(--agy-sb-warn/);
+  assert.match(css, /\[data-selected="true"\] \.truncate\{font-weight:500;color:color-mix\(in srgb,var\(--primary,#2F75C3\) 30%/);
+  assert.match(css, /\[data-selected="true"\] \.agy-sb-pill\{background:color-mix\(in srgb,#FFFFFF 80%/);
+  assert.equal(p.document.documentElement.hasAttribute('data-agy-keep-outline'), true);
+  p.context.__agyPowertools.dispose();
+  assert.equal(p.document.documentElement.hasAttribute('data-agy-keep-outline'), false);
 });

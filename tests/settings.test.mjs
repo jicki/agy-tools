@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { createSettingsStore, DEFAULT_SETTINGS, normalizeSettings, resolveHostUiLanguage } from '../lib/settings.mjs';
 import * as settingsModule from '../lib/settings.mjs';
 
-const RETAINED_KEYS = ['enabled', 'fontSize', 'theme', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'sidebarBeamStyle', 'sidebarBeamPalette', 'sidebarStatusPill', 'composerBeam', 'composerBeamStyle', 'composerBeamPalette'];
-const NON_BOOLEAN_KEYS = ['fontSize', 'theme', 'sidebarBeamStyle', 'sidebarBeamPalette', 'composerBeamStyle', 'composerBeamPalette'];
+const RETAINED_KEYS = ['enabled', 'fontSize', 'compact', 'contextRing', 'speedStats', 'quickOverview', 'overviewQuota', 'progress', 'pinOverview', 'keepOverviewOpen', 'responseBranch', 'localizeHostUi', 'sidebarBeam', 'sidebarBeamStyle', 'sidebarBeamPalette', 'sidebarStatusPill', 'composerBeam', 'composerBeamStyle', 'composerBeamPalette'];
+const NON_BOOLEAN_KEYS = ['fontSize', 'sidebarBeamStyle', 'sidebarBeamPalette', 'composerBeamStyle', 'composerBeamPalette'];
 
 function withStore(t, prefix = 'agy-settings-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -15,12 +15,11 @@ function withStore(t, prefix = 'agy-settings-') {
   return { directory, file: join(directory, 'settings.json'), store: createSettingsStore(directory) };
 }
 
-test('DEFAULT_SETTINGS has exactly the twenty retained keys with their defaults', () => {
+test('DEFAULT_SETTINGS has exactly the nineteen retained keys with their defaults', () => {
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), [...RETAINED_KEYS].sort());
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     enabled: true,
     fontSize: 15,
-    theme: 'auto',
     compact: true,
     contextRing: true,
     speedStats: true,
@@ -102,23 +101,18 @@ test('fontSize accepts integers 12..18 and rejects everything else', t => {
   assert.equal(store.get().fontSize, 15);
 });
 
-test('theme defaults to auto, accepts presets and falls back on anything else', t => {
-  const { directory, file, store } = withStore(t, 'agy-theme-');
-  assert.equal(store.get().theme, 'auto');
-  for (const preset of ['warm', 'morandi', 'midnight', 'forest']) {
-    assert.equal(store.set({ theme: preset }).theme, preset);
-    assert.equal(createSettingsStore(directory).get().theme, preset);
+test('legacy theme key is dropped on load, never written back, and rejected by set()', t => {
+  const { file, store } = withStore(t, 'agy-legacy-theme-');
+  writeFileSync(file, JSON.stringify({ theme: 'frost-light', compact: false }));
+  const loaded = store.get();
+  assert.equal(Object.hasOwn(loaded, 'theme'), false);
+  assert.equal(loaded.compact, false);
+  for (const val of ['auto', 'frost-light', 'frost-dark', 'warm']) {
+    assert.throws(() => store.set({ theme: val }), /设置选项无效/, val);
   }
-  const before = readFileSync(file, 'utf8');
-  for (const bad of ['', 'Warm', 'sepia', 'auto ', 0, 1, true, false, null, undefined, ['warm'], { theme: 'warm' }]) {
-    assert.throws(() => store.set({ theme: bad }), /设置选项无效/, JSON.stringify(bad));
-    assert.equal(readFileSync(file, 'utf8'), before);
-  }
-  // 磁盘上的非法值回落为 auto，而不是整份丢弃。
-  writeFileSync(file, JSON.stringify({ theme: 'sepia', compact: false }));
-  assert.equal(store.get().theme, 'auto');
-  assert.equal(store.get().compact, false);
-  assert.equal(store.reset().theme, 'auto');
+  store.set({ compact: true });
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(Object.hasOwn(written, 'theme'), false);
 });
 
 test('legacy settings.json keys are dropped on load and never written back', t => {

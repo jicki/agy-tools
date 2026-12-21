@@ -9,10 +9,9 @@ const fontsCode = readFileSync(new URL('../lib/native-fonts.js', import.meta.url
 const anchorsCode = readFileSync(new URL('../lib/native-anchors.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const compatCode=readFileSync(new URL('../lib/native-compat.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 const sidebarCode=readFileSync(new URL('../lib/native-sidebar-monitor.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
-const themesCode = readFileSync(new URL('../lib/native-themes.js', import.meta.url), 'utf8').replaceAll('export const', 'var').replaceAll('export function', 'function');
 
 function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
@@ -721,7 +720,7 @@ test('Issue #275 Item 4: multi-account weekly source note', () => {
 });
 
 test('ProjectUsage calls useState hooks before checking D.summarizeProjects availability', () => {
-  const panelsCode = fontsCode + themesCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const panelsCode = fontsCode + anchorsCode + compatCode + sidebarCode + readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
   const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
