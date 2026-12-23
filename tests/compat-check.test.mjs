@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { extractFingerprints, checkBundle, renameHints, runCheck } from '../scripts/compat-check.mjs';
+import { extractFingerprints, checkBundle, renameHints, runCheck, isLoopbackPageUrl, fetchMainBundleDirect } from '../scripts/compat-check.mjs';
 
 const bindingsSource = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
 const fingerprints = extractFingerprints(bindingsSource);
@@ -52,4 +52,40 @@ test('--file 模式只做静态检查，不触碰运行中的客户端', async (
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('直连读取 main.js 严格校验 127.0.0.1 地址、禁止重定向并拒绝 HTML 错误页', async () => {
+  assert.equal(isLoopbackPageUrl('http://127.0.0.1:54447/c/abc'), true);
+  assert.equal(isLoopbackPageUrl('http://127.0.0.1.example.com/c/abc'), false);
+  assert.equal(isLoopbackPageUrl('file:///etc/passwd'), false);
+
+  let called = false;
+  assert.equal(await fetchMainBundleDirect('http://127.0.0.1.example.com/c/abc', async () => { called = true; }), '');
+  assert.equal(called, false, '非 127.0.0.1 主机不应发起请求');
+
+  const htmlResp = await fetchMainBundleDirect('http://127.0.0.1:54447/c/abc', async () => ({
+    ok: true,
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    text: async () => '<!doctype html><html></html>'
+  }));
+  assert.equal(htmlResp, '', 'HTML 响应应拒绝并交由页面回退');
+
+  const htmlBodyWithJsType = await fetchMainBundleDirect('http://127.0.0.1:54447/c/abc', async () => ({
+    ok: true,
+    headers: new Headers({ 'content-type': 'application/javascript' }),
+    text: async () => '  <!doctype html>'
+  }));
+  assert.equal(htmlBodyWithJsType, '', '以 < 开头的错误页正文应拒绝');
+
+  let seenOpts = null;
+  const okResp = await fetchMainBundleDirect('http://127.0.0.1:54447/c/abc', async (_url, opts) => {
+    seenOpts = opts;
+    return {
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/javascript; charset=utf-8' }),
+      text: async () => 'var x=1;'
+    };
+  });
+  assert.equal(seenOpts?.redirect, 'error', '必须禁止自动重定向');
+  assert.equal(okResp, 'var x=1;');
 });

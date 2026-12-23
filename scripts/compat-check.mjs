@@ -93,6 +93,32 @@ async function readHealth(home) {
   return null;
 }
 
+export function isLoopbackPageUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchMainBundleDirect(pageUrl, fetchImpl = fetch) {
+  if (!isLoopbackPageUrl(pageUrl)) return '';
+  try {
+    const target = new URL('/main.js', pageUrl);
+    if (!isLoopbackPageUrl(target.href)) return '';
+    const response = await fetchImpl(target, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+    if (!response?.ok) return '';
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('javascript') && !contentType.includes('ecmascript')) return '';
+    const text = await response.text();
+    if (!text || text.trimStart().startsWith('<')) return '';
+    return text;
+  } catch {
+    return '';
+  }
+}
+
 // 通过调试端口在页面里取 main.js 与插件自报的状态（锚点缺失以实际页面为准，testid 多为动态拼接，静态查不到）。
 async function readPage(home) {
   const portFile = join(home, 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort');
@@ -101,7 +127,7 @@ async function readPage(home) {
   let list;
   try { list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json(); }
   catch (error) { return { error: `调试端口不可用：${error.message}` }; }
-  const page = list.find(t => t.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(t.url));
+  const page = list.find(t => t.type === 'page' && isLoopbackPageUrl(t.url));
   if (!page) return { error: '没有找到 Antigravity 主窗口' };
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   try {
@@ -117,7 +143,8 @@ async function readPage(home) {
     });
     const status = await evaluate('JSON.stringify(globalThis.__agyPowertools?.status??null)');
     const ua = await evaluate('navigator.userAgent');
-    const main = await evaluate(`fetch('/main.js').then(r=>r.ok?r.text():'')`);
+    let main = await fetchMainBundleDirect(page.url);
+    if (!main) main = await evaluate(`fetch('/main.js').then(r=>r.ok?r.text():'')`);
     return { status: status ? JSON.parse(status) : null, clientVersion: String(ua || '').match(/Antigravity\/([0-9.]+)/)?.[1] || '', main: main || '' };
   } catch (error) {
     return { error: error.message };

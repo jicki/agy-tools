@@ -93,3 +93,10 @@ test('同一指纹出现多个候选时记为 ambiguous，不随便挑一个', (
   assert.deepEqual(plain(degraded.map(d => [d.key, d.reason])), [['Sy', 'ambiguous']]);
   assert.equal(bindings.Sy({}), null, '歧义时同样使用替代件');
 });
+
+test('2.43.0 文本输入设置行（含 placeholder）不与 UP 设置行组件冲突', () => {
+  const textInputRow = ({label: a, description: b, placeholder: c}) => ({ label: a, description: b, descriptionId: 1, rightElement: c, extraContent: 1 });
+  const { names, degraded } = resolveWith([], { QJc: textInputRow }).resolve();
+  assert.deepEqual(plain(degraded), []);
+  assert.equal(names.UP, 'UP');
+});
