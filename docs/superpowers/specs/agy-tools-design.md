@@ -27,7 +27,7 @@ agy-tools 的目标是：**保留注入骨架与数据解析能力，只留下�
 
 **运行骨架**：`sidecars/inspector/main.mjs`、`sidecars/inspector/sidecar.json`、`lib/native-host.mjs`、`lib/lifecycle.mjs`、`lib/launcher.mjs`、`lib/relaunch-worker.mjs`、`lib/worker-process.mjs`、`lib/runtime-control.mjs`、`lib/settings.mjs`、`lib/package.mjs`、`lib/atomic-fs.mjs`、`lib/paths.mjs`、`scripts/install.mjs`、`scripts/uninstall.mjs`、`scripts/launch-macos.mjs`、`install.sh`、`uninstall.sh`。
 
-> `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。判定条件是端口缺失持续 `MISSING_DEBUG_PORT_GRACE_MS`（30 秒），不是固定轮询次数。
+> `launcher.mjs` 与 `relaunch-worker.mjs` 不可删：macOS 冷启动时 Antigravity 不带调试端口，必须靠它们带参重启一次，否则 CDP 注入无从建立。判定条件区分主进程命令行检测：确认主进程未携带 `--remote-debugging-port` 时采用 `CONFIRMED_MISSING_DEBUG_PORT_GRACE_MS`（1.5 秒）快速重启；主进程已带参数但端口尚未就绪或无法判定时保留 `MISSING_DEBUG_PORT_GRACE_MS`（30 秒），避免白重启。
 
 **注入层**：`lib/native-ui.js`、`lib/native-panels.js`、`lib/native-client.js`、`lib/native-bindings.js`、`lib/native-scope-bridge.mjs`、`lib/native-cache.mjs`、`lib/native-motion.mjs`、`lib/native-fonts.js`、`lib/native-i18n.js`、`lib/sidecar-ui.mjs`。
 

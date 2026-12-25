@@ -9,7 +9,9 @@ import { collectPackage, writePackage } from '../lib/package.mjs';
 import {
   nativeBundleHash,
   nativeSource,
-  startNativeIntegration
+  startNativeIntegration,
+  FAST_POLL_INTERVAL_MS,
+  STEADY_POLL_INTERVAL_MS
 } from '../lib/native-host.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 
@@ -268,6 +270,31 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
   } finally {
     await stop?.();
     globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('startNativeIntegration 未接入窗口时以 500ms 快速重连，接入后保持 4000ms 稳态巡检', async () => {
+  assert.equal(FAST_POLL_INTERVAL_MS, 500);
+  assert.equal(STEADY_POLL_INTERVAL_MS, 4000);
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fast-poll-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  let missingCalls = 0;
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      dataDir: dir,
+      home: dir,
+      portFile,
+      onStatus() {},
+      onMissingDebugPort() { missingCalls += 1; }
+    });
+    await stop.ready;
+    assert.equal(missingCalls, 1, '首轮探测立即上报端口缺失');
+    await new Promise(resolve => setTimeout(resolve, 1250));
+    assert.ok(missingCalls >= 3, `未接入时应按 500ms 快速探测，实际 ${missingCalls} 次`);
+  } finally {
+    await stop?.();
     rmSync(dir, { recursive: true, force: true });
   }
 });

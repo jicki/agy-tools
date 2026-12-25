@@ -7,7 +7,7 @@ import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { installationPaths } from '../../lib/lifecycle.mjs';
 import { createSettingsStore } from '../../lib/settings.mjs';
-import { createColdStartRelaunchCoordinator, manualLaunchCommand, maybePromptPostUpdateRelaunch, missingPortGraceElapsed, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
+import { createColdStartRelaunchCoordinator, inspectMainProcessDebugFlag, manualLaunchCommand, maybePromptPostUpdateRelaunch, missingPortGraceElapsed, recordDebugPortReady, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
@@ -26,6 +26,7 @@ if (isDirectRun) {
   const paths = installationPaths();
   const settings = createSettingsStore(paths.data);
   let missingPortPolls = 0, missingPortSince = 0, everConnectedDebugPort = false;
+  let lastDebugFlagCheckAt = 0, lastDebugFlagState = 'unknown';
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
     dataDir: paths.data,
     home: paths.home
@@ -41,6 +42,8 @@ if (isDirectRun) {
       everConnectedDebugPort = true;
       missingPortPolls = 0;
       missingPortSince = 0;
+      lastDebugFlagCheckAt = 0;
+      lastDebugFlagState = 'unknown';
       if (!wasConnected) {
         try { recordDebugPortReady({ dataDir: paths.data }); } catch {}
       }
@@ -50,8 +53,13 @@ if (isDirectRun) {
       const current = settings.get();
       if (current.enabled === false) return;
       missingPortPolls++;
-      if (!missingPortSince) missingPortSince = Date.now();
-      if (current.enabled !== false && missingPortGraceElapsed({ since: missingPortSince })) {
+      const now = Date.now();
+      if (!missingPortSince) missingPortSince = now;
+      if (process.platform === 'darwin' && (!lastDebugFlagCheckAt || now - lastDebugFlagCheckAt >= 2000)) {
+        lastDebugFlagCheckAt = now;
+        lastDebugFlagState = inspectMainProcessDebugFlag({ home: paths.home });
+      }
+      if (current.enabled !== false && missingPortGraceElapsed({ since: missingPortSince, now, debugFlagState: lastDebugFlagState })) {
         if (process.platform === 'darwin') {
           const autoRes = relaunchCoordinator.attemptMac({
             enabled: current.enabled !== false

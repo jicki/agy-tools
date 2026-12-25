@@ -20,6 +20,8 @@ import {
   verifyRelaunchStarted,
   missingPortGraceElapsed,
   MISSING_DEBUG_PORT_GRACE_MS,
+  CONFIRMED_MISSING_DEBUG_PORT_GRACE_MS,
+  inspectMainProcessDebugFlag,
 } from '../lib/launcher.mjs';
 import { startSidecarWebUi, renderAuxPaneHtml } from '../lib/sidecar-ui.mjs';
 
@@ -192,11 +194,12 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
     assert.ok(script.includes('/usr/bin/open -n -a "$target" --args --remote-debugging-port=0 >/dev/null 2>&1'));
     assert.ok(!script.includes('--remote-debugging-port=0 >/dev/null 2>&1 &'));
 
-    // sidecars/inspector/main.mjs 要等端口缺失持续到宽限期（MISSING_DEBUG_PORT_GRACE_MS）才冷启动重启，
-    // 避免冷启动时端口尚未就绪就白重启一次。
+    // sidecars/inspector/main.mjs 要等端口缺失持续到宽限期（未带调试参数确认后为短宽限，否则 30 秒）才冷启动重启，
+    // 避免冷启动时端口尚未就绪就白重启一次，同时不让确认无调试参数的实例死等 30 秒。
     const mainSrc = readFileSync(join(process.cwd(), 'sidecars', 'inspector', 'main.mjs'), 'utf8');
-    assert.match(mainSrc, /if \(!missingPortSince\) missingPortSince = Date\.now\(\);/);
-    assert.match(mainSrc, /if\s*\(current\.enabled\s*!==\s*false\s*&&\s*missingPortGraceElapsed\(\{\s*since:\s*missingPortSince\s*\}\)\)\s*\{[\s\S]*?relaunchCoordinator\.attemptMac/);
+    assert.match(mainSrc, /if \(!missingPortSince\) missingPortSince = now;/);
+    assert.match(mainSrc, /inspectMainProcessDebugFlag\(\{\s*home:\s*paths\.home\s*\}\)/);
+    assert.match(mainSrc, /if\s*\(current\.enabled\s*!==\s*false\s*&&\s*missingPortGraceElapsed\(\{\s*since:\s*missingPortSince,\s*now,\s*debugFlagState:\s*lastDebugFlagState\s*\}\)\)\s*\{[\s\S]*?relaunchCoordinator\.attemptMac/);
     assert.ok(!mainSrc.includes('missingPortPolls >= 2'), '旧的两次轮询阈值已移除');
 
     if (process.platform !== 'win32') {
@@ -548,13 +551,59 @@ test('Issues #444 & #453: inspector sidecar timestamps status logs and skips aut
     assert.match(mainSrc, /onMissingDebugPort\(\) \{\s*if \(everConnectedDebugPort\) return;\s*const current = settings\.get\(\);\s*if \(current\.enabled === false\) return;\s*missingPortPolls\+\+;/);
 });
 
-test('端口缺失要持续到宽限期（30 秒）才判定为没有调试参数', () => {
+test('端口缺失要持续到宽限期（30 秒）才判定为没有调试参数；已确认主进程无调试参数时缩短至 1.5 秒', () => {
   assert.equal(MISSING_DEBUG_PORT_GRACE_MS, 30_000);
+  assert.equal(CONFIRMED_MISSING_DEBUG_PORT_GRACE_MS, 1_500);
   assert.equal(missingPortGraceElapsed({ since: 0 }), false, '还没开始计时');
   const start = 1_000_000;
   assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000 }), false, '一次轮询不算缺失');
   assert.equal(missingPortGraceElapsed({ since: start, now: start + 29_999 }), false);
   assert.equal(missingPortGraceElapsed({ since: start, now: start + 30_000 }), true);
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 1_499, debugFlagState: 'absent' }), false, '确认无调试参数后仍需短复核');
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 1_500, debugFlagState: 'absent' }), true, '确认无调试参数后 1.5 秒即可重启');
+  assert.equal(missingPortGraceElapsed({ since: start, now: start + 10_000, debugFlagState: 'present' }), false, '主进程已带调试参数时保持 30 秒宽限');
   assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000, graceMs: 4_000 }), true, '阈值可覆盖');
   assert.equal(missingPortGraceElapsed({ since: start, now: start + 4_000, graceMs: -1 }), true, '非法阈值按 0 处理');
+});
+
+test('inspectMainProcessDebugFlag 仅按 macOS 主进程路径前缀精确判定是否带调试参数', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-flag-check-'));
+  try {
+    const appDir = join(root, 'Applications', 'Antigravity.app');
+    mkdirSync(join(appDir, 'Contents', 'MacOS'), { recursive: true });
+    const env = { ANTIGRAVITY_AGENTAPI_EXE: join(appDir, 'Contents', 'Resources', 'bin', 'language_server') };
+
+    assert.equal(inspectMainProcessDebugFlag({
+      platform: 'darwin', home: root, env,
+      listProcesses: () => [
+        `zsh -c "echo ${appDir}/Contents/MacOS/Antigravity --remote-debugging-port=0"`,
+        `${appDir}/Contents/MacOS/Antigravity`
+      ].join('\n')
+    }), 'absent', '忽略包含路径字符串的普通 shell 命令，仅判定主进程本身');
+
+    assert.equal(inspectMainProcessDebugFlag({
+      platform: 'darwin', home: root, env,
+      listProcesses: () => [
+        `${appDir}/Contents/MacOS/Antigravity`,
+        `${appDir}/Contents/MacOS/Antigravity --remote-debugging-port=0`
+      ].join('\n')
+    }), 'present', '任一主进程带有调试参数时返回 present，避免误重启');
+
+    assert.equal(inspectMainProcessDebugFlag({
+      platform: 'darwin', home: root, env,
+      listProcesses: () => `${appDir}/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper`
+    }), 'unknown', '仅有 Helper 未见主进程时返回 unknown');
+
+    assert.equal(inspectMainProcessDebugFlag({
+      platform: 'darwin', home: root, env,
+      listProcesses: () => { throw new Error('ps unavailable'); }
+    }), 'unknown', 'ps 失败时安全回退 unknown');
+
+    assert.equal(inspectMainProcessDebugFlag({
+      platform: 'linux', home: root, env,
+      listProcesses: () => ''
+    }), 'unknown', '非 macOS 返回 unknown');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

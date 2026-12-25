@@ -978,7 +978,7 @@ test('设置页在有降级项时提示受影响的功能，没有时不显示',
   unverified.dispose();
 });
 
-test('快捷入口角标：上下文 ≥80% 警示、≥95% 告急，与低额度共用提醒', () => {
+test('快捷入口角标：上下文高占用不触发状态提醒，仅低额度触发提醒', () => {
   const now = Date.now();
   const roomyAccount = { groups: [{ displayName: 'Claude/GPT', buckets: [
     { bucketId: 'five-hour', window: '5h', remainingFraction: 0.8, resetTimeMs: now + 4 * 3600_000 },
@@ -998,20 +998,15 @@ test('快捷入口角标：上下文 ≥80% 警示、≥95% 告急，与低额�
   };
 
   assert.deepEqual(render(50), { tone: null, callout: '', label: 'agy-tools 快捷概览' }, '占用不高时不提醒');
-  const warn = render(87.4);
-  assert.equal(warn.tone, 'warning');
-  assert.ok(warn.callout.includes('上下文将满：已用 87%'));
-  assert.ok(warn.label.includes('上下文将满'), '读屏文案同步原因');
-  const critical = render(96);
-  assert.equal(critical.tone, 'critical');
-  assert.ok(critical.callout.includes('上下文已满：已用 96%'));
+  assert.deepEqual(render(87.4), { tone: null, callout: '', label: 'agy-tools 快捷概览' }, '上下文 ≥80% 不触发状态提醒');
+  assert.deepEqual(render(96), { tone: null, callout: '', label: 'agy-tools 快捷概览' }, '上下文 ≥95% 不触发状态提醒');
 
-  // 上下文警示 + 额度告急：取更严重的一档，两条原因都列出
-  const both = render(85, { groups: [{ displayName: 'Claude/GPT', buckets: [
+  // 低额度 / 额度告急仍正常提醒，且不包含上下文告警文案
+  const lowQuota = render(85, { groups: [{ displayName: 'Claude/GPT', buckets: [
     { bucketId: 'five-hour', window: '5h', remainingFraction: 0.05, resetTimeMs: now + 3600_000 }
   ] }] });
-  assert.equal(both.tone, 'critical');
-  assert.ok(both.callout.includes('上下文将满') && both.callout.includes('额度告急'));
+  assert.equal(lowQuota.tone, 'critical');
+  assert.ok(lowQuota.callout.includes('额度告急') && !lowQuota.callout.includes('上下文将满') && !lowQuota.callout.includes('上下文已满'));
 });
 
 test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡切换动效，配色与标签可调', () => {
