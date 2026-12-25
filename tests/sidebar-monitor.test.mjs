@@ -268,10 +268,10 @@ test('找不到标题容器时不插标签，避免压住行尾按钮', () => {
   monitor.dispose();
 });
 
-test('六种运行态动效与六套配色都有样式、标签与合法的三色定义', async () => {
+test('七种运行态动效与七套配色都有样式、标签与合法的三色定义', async () => {
   const mod = await import('../lib/native-sidebar-monitor.js');
-  assert.deepEqual([...mod.AGY_SB_STYLES], ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome']);
-  assert.deepEqual([...mod.AGY_SB_PALETTES], ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald']);
+  assert.deepEqual([...mod.AGY_SB_STYLES], ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'sleigh']);
+  assert.deepEqual([...mod.AGY_SB_PALETTES], ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald', 'crimson']);
   for (const style of mod.AGY_SB_STYLES) assert.ok(mod.AGY_SB_STYLE_LABELS[style], `${style} 有中文标签`);
   for (const palette of mod.AGY_SB_PALETTES) {
     assert.ok(mod.AGY_SB_PALETTE_LABELS[palette], `${palette} 有标签`);
@@ -280,14 +280,16 @@ test('六种运行态动效与六套配色都有样式、标签与合法的三�
     for (const hex of colors) assert.match(hex, /^#[0-9A-F]{6}$/i);
     assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-palette="${palette}"]{--agy-sb-c1:${colors[0]}`), `${palette} 的变量已写入样式`);
   }
-  for (const key of ['agy-sb-prism', 'agy-sb-silk', 'agy-sb-comet', 'agy-sb-orbit-fwd', 'agy-sb-orbit-rev', 'agy-sb-frost', 'agy-sb-chrome']) {
+  for (const key of ['agy-sb-prism', 'agy-sb-silk', 'agy-sb-comet', 'agy-sb-orbit-fwd', 'agy-sb-orbit-rev', 'agy-sb-frost', 'agy-sb-chrome', 'agy-sb-sleigh']) {
     assert.ok(mod.AGY_SB_STYLE.includes(`@keyframes ${key}`), `${key} 动画存在`);
   }
-  for (const style of ['silk', 'comet', 'orbit', 'frost', 'chrome']) {
+  for (const style of ['silk', 'comet', 'orbit', 'frost', 'chrome', 'sleigh']) {
     assert.ok(mod.AGY_SB_STYLE.includes(`[data-agy-sb-style="${style}"]`), `${style} 有专属规则`);
   }
   assert.equal(mod.resolveSidebarStyle('chrome'), 'chrome');
+  assert.equal(mod.resolveSidebarStyle('sleigh'), 'sleigh');
   assert.equal(mod.resolveSidebarPalette('emerald'), 'emerald');
+  assert.equal(mod.resolveSidebarPalette('crimson'), 'crimson');
   assert.equal(mod.resolveSidebarStyle('halo'), 'prism');
   assert.equal(mod.resolveSidebarStyle('sweep'), 'prism');
   assert.equal(mod.resolveSidebarPalette('neon'), 'gemini');

@@ -24,13 +24,14 @@ function element(tag = 'div') {
     setAttribute(name, value) { attrs.set(name, String(value)); },
     getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
     removeAttribute(name) { attrs.delete(name); },
-    append(child) { child.parent = el; child.isConnected = true; el.children.push(child); },
+    append(child) { child.parent = el; child.parentElement = el; child.isConnected = true; el.children.push(child); },
     appendChild(child) { el.append(child); },
     remove() {
       if (el.parent) {
         const index = el.parent.children.indexOf(el);
         if (index >= 0) el.parent.children.splice(index, 1);
         el.parent = null;
+        el.parentElement = null;
       }
       el.isConnected = false;
     },
@@ -42,8 +43,15 @@ function element(tag = 'div') {
     },
     listenerCount(name) { return (listeners.get(name) || []).length; },
     querySelector(selector) {
-      const name = selector.startsWith('.') ? selector.slice(1) : '';
-      return el.children.find(child => child.className === name) || null;
+      if (selector.startsWith('.')) {
+        const name = selector.slice(1);
+        return el.children.find(child => child.className === name) || null;
+      }
+      const attrMatch = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector);
+      if (attrMatch) {
+        return el.children.find(child => child.getAttribute?.(attrMatch[1]) === attrMatch[2]) || null;
+      }
+      return null;
     },
     querySelectorAll() { return []; },
     getBoundingClientRect: () => ({ width: 0, height: 0 }),
@@ -257,13 +265,46 @@ test('输入框流光与侧栏同色同名，动效按输入框自己的样式�
   assert.equal(fixture.glCalls.uniform1i[0], 1, 'silk 对应模式 1');
   fixture.beam.dispose();
 
-  const modes = { prism: 0, silk: 1, comet: 2, orbit: 3, frost: 4, chrome: 5 };
+  const modes = { prism: 0, silk: 1, comet: 2, orbit: 3, frost: 4, chrome: 5, sleigh: 6 };
   for (const [style, mode] of Object.entries(modes)) {
     const f = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: style } });
     f.raf.run(f.raf.calls[0], 16);
     assert.equal(f.glCalls.uniform1i[0], mode, `${style} 对应模式 ${mode}`);
+    const sleigh = f.card.querySelector('.agy-cb-sleigh-track');
+    if (style === 'sleigh') {
+      assert.ok(sleigh, 'sleigh 模式挂载麋鹿拉车轨迹');
+      assert.equal(sleigh.getAttribute('data-active'), 'true');
+    } else {
+      assert.equal(sleigh, null, `${style} 模式不挂载麋鹿拉车`);
+    }
     f.beam.dispose();
   }
+
+  const crimson = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: 'sleigh', composerBeamPalette: 'crimson' } });
+  const track = crimson.card.querySelector('.agy-cb-sleigh-track');
+  assert.equal(track?.getAttribute('data-agy-cb-palette'), 'crimson');
+  assert.equal(track?.getAttribute('data-active'), 'true');
+  crimson.setRunning([]);
+  crimson.beam.sync();
+  assert.equal(track?.getAttribute('data-active'), 'false', '运行结束后暂停并隐藏雪橇');
+  crimson.beam.dispose();
+  assert.equal(crimson.card.querySelector('.agy-cb-sleigh-track'), null, 'dispose 清理雪橇节点');
+
+  // 宿主开启节日积雪覆层（兄弟节点 z-[2]）时，雪橇挂到父容器并抬高到雪檐之上，避免被积雪遮挡
+  const withSnow = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: 'sleigh', composerBeamPalette: 'crimson' } });
+  const wrapper = withSnow.doc.createElement('div');
+  const snowOverlay = withSnow.doc.createElement('div');
+  snowOverlay.setAttribute('data-testid', 'holiday-snow-overlay');
+  wrapper.append(snowOverlay);
+  wrapper.append(withSnow.card);
+  withSnow.beam.sync();
+  const snowTrack = wrapper.querySelector('.agy-cb-sleigh-track');
+  assert.ok(snowTrack, '存在节日积雪覆层时雪橇挂到父容器压在积雪之上');
+  assert.equal(snowTrack.parentElement, wrapper);
+  assert.equal(snowTrack.getAttribute('data-holiday-snow'), 'true');
+  assert.equal(snowTrack.getAttribute('data-active'), 'true');
+  withSnow.beam.dispose();
+  assert.equal(wrapper.querySelector('.agy-cb-sleigh-track'), null, 'dispose 清理父容器上的雪橇节点');
 });
 
 test('输入框流光只读自己的设置，侧栏动效与配色不影响它，旧样式名回落默认 prism', () => {

@@ -31,8 +31,8 @@ Antigravity 2.0 的本地界面增强插件，只做五件事。
 
 侧栏运行中的会话显示动效，未读会话显示圆点；当前会话运行时输入框边框显示流光。
 
-- 运行中动效六选一：液态棱镜、丝绸极光、非对称彗星、交汇脉冲、冰晶霜纹、液态水银。
-- 配色六选一：Gemini、极光、落日、深海、樱粉、翡翠；动效六选一：液态棱镜、丝绸极光、非对称彗星、交汇脉冲、冰晶霜纹、液态水银。侧栏与输入框各自独立选择，互不影响。
+- 运行中动效七选一：液态棱镜、丝绸极光、非对称彗星、交汇脉冲、冰晶霜纹、液态水银、圣诞雪橇（输入框顶部带麋鹿拉车飞驰动效）。
+- 配色七选一：Gemini、极光、落日、深海、樱粉、翡翠、圣诞红。侧栏与输入框各自独立选择，互不影响。
 - 等待确认时，不论选了哪种动效，统一显示琥珀色外光晕脉冲。
 - 运行中的会话标题后显示「运行中 / 待确认」标签，可以关闭。
 - 设置页分别为侧栏与输入框提供实时预览卡：侧栏顶部显示当前活跃任务数，下方六张示例卡加一张等待确认态示例；输入框下方同样展示六张实时 WebGL 迷你输入框示例卡，点击任意一张即可切换。
@@ -100,12 +100,12 @@ sh ./install.sh --uninstall
 | `responseBranch` | 开启 | 会话分支入口 |
 | `localizeHostUi` | 开启 | 将宿主界面文案译为中文 |
 | `sidebarBeam` | 开启 | 侧栏运行中流光与未读圆点 |
-| `sidebarBeamStyle` | `prism` | 运行中动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` |
-| `sidebarBeamPalette` | `gemini` | 侧栏运行中配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
+| `sidebarBeamStyle` | `prism` | 运行中动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `sleigh` |
+| `sidebarBeamPalette` | `gemini` | 侧栏运行中配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` / `crimson` |
 | `sidebarStatusPill` | 开启 | 会话标题后显示「运行中 / 待确认」标签 |
 | `composerBeam` | 开启 | 工作时输入框流光 |
-| `composerBeamStyle` | `prism` | 输入框动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` |
-| `composerBeamPalette` | `gemini` | 输入框配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` |
+| `composerBeamStyle` | `prism` | 输入框动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `sleigh` |
+| `composerBeamPalette` | `gemini` | 输入框配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` / `crimson` |
 
 未知键会被忽略，越界值回落到默认值。
 
