@@ -1082,10 +1082,13 @@ test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡�
   assert.ok(text.includes('进行中的会话'));
   assert.equal(ui.collectText(ui.find(tree, 'agy-sb-active-count')), '3 个活跃任务');
   assert.ok(text.includes('液态棱镜 / 极光') && text.includes('丝绸极光 / 极光') && text.includes('外光晕脉冲 / 等待确认态'));
-  assert.ok(text.includes('非对称彗星 / 极光') && text.includes('交汇脉冲 / 极光') && text.includes('冰晶霜纹 / 极光') && text.includes('液态水银 / 极光') && text.includes('圣诞雪橇 / 极光'));
+  assert.ok(text.includes('非对称彗星 / 极光') && text.includes('交汇脉冲 / 极光') && text.includes('冰晶霜纹 / 极光') && text.includes('液态水银 / 极光') && text.includes('星萤漫游 / 极光'));
   assert.ok(text.includes('运行中') && text.includes('待确认'));
-  for (const id of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'sleigh']) {
+  for (const id of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'firefly']) {
     assert.ok(ui.find(tree, `agy-sb-style-${id}`), `预览卡包含 ${id} 样式`);
+  }
+  for (const excluded of ['sleigh', 'cat']) {
+    assert.equal(ui.find(tree, `agy-sb-style-${excluded}`), null, `侧栏预览不重复展示输入框专属 ${excluded}`);
   }
 
   const prism = ui.find(tree, 'agy-sb-style-prism'), silk = ui.find(tree, 'agy-sb-style-silk');
@@ -1112,7 +1115,7 @@ test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡�
   off.dispose();
 });
 
-test('设置页输入框流光：预览卡展示七种实时动效，点击示例卡切换，与侧栏各自独立', () => {
+test('设置页输入框流光：预览卡展示九种实时动效，点击示例卡切换，与侧栏各自独立', () => {
   const changes = [];
   const ui = createOverviewHarness(null, {
     language: 'zh-CN',
@@ -1128,7 +1131,7 @@ test('设置页输入框流光：预览卡展示七种实时动效，点击示�
   assert.equal(ui.collectText(ui.find(tree, 'agy-cb-active-label')), '液态棱镜 / Gemini');
   for (const [id, label] of [
     ['prism', '液态棱镜'], ['silk', '丝绸极光'], ['comet', '非对称彗星'],
-    ['orbit', '交汇脉冲'], ['frost', '冰晶霜纹'], ['chrome', '液态水银'], ['sleigh', '圣诞雪橇']
+    ['orbit', '交汇脉冲'], ['frost', '冰晶霜纹'], ['chrome', '液态水银'], ['sleigh', '圣诞雪橇'], ['cat', '巡边小猫'], ['firefly', '星萤漫游']
   ]) {
     assert.ok(text.includes(`${label} / Gemini`), `预览卡显示 ${label}`);
     assert.ok(ui.find(tree, `agy-cb-style-${id}`), `预览卡包含 ${id} 按钮`);

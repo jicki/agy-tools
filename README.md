@@ -100,11 +100,11 @@ sh ./install.sh --uninstall
 | `responseBranch` | 开启 | 会话分支入口 |
 | `localizeHostUi` | 开启 | 将宿主界面文案译为中文 |
 | `sidebarBeam` | 开启 | 侧栏运行中流光与未读圆点 |
-| `sidebarBeamStyle` | `prism` | 运行中动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `sleigh` |
+| `sidebarBeamStyle` | `prism` | 侧栏运行中动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `firefly` |
 | `sidebarBeamPalette` | `gemini` | 侧栏运行中配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` / `crimson` |
 | `sidebarStatusPill` | 开启 | 会话标题后显示「运行中 / 待确认」标签 |
 | `composerBeam` | 开启 | 工作时输入框流光 |
-| `composerBeamStyle` | `prism` | 输入框动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `sleigh` |
+| `composerBeamStyle` | `prism` | 输入框动效：`prism` / `silk` / `comet` / `orbit` / `frost` / `chrome` / `sleigh` / `cat` / `firefly` |
 | `composerBeamPalette` | `gemini` | 输入框配色：`gemini` / `aurora` / `sunset` / `ocean` / `sakura` / `emerald` / `crimson` |
 
 未知键会被忽略，越界值回落到默认值。

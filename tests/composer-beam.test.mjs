@@ -265,17 +265,20 @@ test('输入框流光与侧栏同色同名，动效按输入框自己的样式�
   assert.equal(fixture.glCalls.uniform1i[0], 1, 'silk 对应模式 1');
   fixture.beam.dispose();
 
-  const modes = { prism: 0, silk: 1, comet: 2, orbit: 3, frost: 4, chrome: 5, sleigh: 6 };
+  const modes = { prism: 0, silk: 1, comet: 2, orbit: 3, frost: 4, chrome: 5, sleigh: 6, cat: 7, firefly: 8 };
+  const ornamentClass = { sleigh: '.agy-cb-sleigh-track', cat: '.agy-cb-cat-track', firefly: '.agy-cb-firefly-track' };
   for (const [style, mode] of Object.entries(modes)) {
     const f = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: style } });
     f.raf.run(f.raf.calls[0], 16);
     assert.equal(f.glCalls.uniform1i[0], mode, `${style} 对应模式 ${mode}`);
-    const sleigh = f.card.querySelector('.agy-cb-sleigh-track');
-    if (style === 'sleigh') {
-      assert.ok(sleigh, 'sleigh 模式挂载麋鹿拉车轨迹');
-      assert.equal(sleigh.getAttribute('data-active'), 'true');
-    } else {
-      assert.equal(sleigh, null, `${style} 模式不挂载麋鹿拉车`);
+    for (const [ornStyle, selector] of Object.entries(ornamentClass)) {
+      const node = f.card.querySelector(selector);
+      if (style === ornStyle) {
+        assert.ok(node, `${ornStyle} 模式挂载对应顶边装饰`);
+        assert.equal(node.getAttribute('data-active'), 'true');
+      } else {
+        assert.equal(node, null, `${style} 模式不挂载 ${ornStyle} 装饰`);
+      }
     }
     f.beam.dispose();
   }
@@ -290,21 +293,23 @@ test('输入框流光与侧栏同色同名，动效按输入框自己的样式�
   crimson.beam.dispose();
   assert.equal(crimson.card.querySelector('.agy-cb-sleigh-track'), null, 'dispose 清理雪橇节点');
 
-  // 宿主开启节日积雪覆层（兄弟节点 z-[2]）时，雪橇挂到父容器并抬高到雪檐之上，避免被积雪遮挡
-  const withSnow = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: 'sleigh', composerBeamPalette: 'crimson' } });
-  const wrapper = withSnow.doc.createElement('div');
-  const snowOverlay = withSnow.doc.createElement('div');
-  snowOverlay.setAttribute('data-testid', 'holiday-snow-overlay');
-  wrapper.append(snowOverlay);
-  wrapper.append(withSnow.card);
-  withSnow.beam.sync();
-  const snowTrack = wrapper.querySelector('.agy-cb-sleigh-track');
-  assert.ok(snowTrack, '存在节日积雪覆层时雪橇挂到父容器压在积雪之上');
-  assert.equal(snowTrack.parentElement, wrapper);
-  assert.equal(snowTrack.getAttribute('data-holiday-snow'), 'true');
-  assert.equal(snowTrack.getAttribute('data-active'), 'true');
-  withSnow.beam.dispose();
-  assert.equal(wrapper.querySelector('.agy-cb-sleigh-track'), null, 'dispose 清理父容器上的雪橇节点');
+  // 宿主开启节日积雪覆层（兄弟节点 z-[2]）时，雪橇/小猫/星萤均挂到父容器并抬高到雪檐之上，避免被积雪遮挡
+  for (const [style, selector] of Object.entries(ornamentClass)) {
+    const withSnow = setup({ withGl: true, running: [{ id: 'c1', status: 'running' }], options: { enabled: true, composerBeam: true, composerBeamStyle: style, composerBeamPalette: 'crimson' } });
+    const wrapper = withSnow.doc.createElement('div');
+    const snowOverlay = withSnow.doc.createElement('div');
+    snowOverlay.setAttribute('data-testid', 'holiday-snow-overlay');
+    wrapper.append(snowOverlay);
+    wrapper.append(withSnow.card);
+    withSnow.beam.sync();
+    const snowTrack = wrapper.querySelector(selector);
+    assert.ok(snowTrack, `存在节日积雪覆层时 ${style} 挂到父容器压在积雪之上`);
+    assert.equal(snowTrack.parentElement, wrapper);
+    assert.equal(snowTrack.getAttribute('data-holiday-snow'), 'true');
+    assert.equal(snowTrack.getAttribute('data-active'), 'true');
+    withSnow.beam.dispose();
+    assert.equal(wrapper.querySelector(selector), null, `dispose 清理父容器上的 ${style} 节点`);
+  }
 });
 
 test('输入框流光只读自己的设置，侧栏动效与配色不影响它，旧样式名回落默认 prism', () => {
@@ -490,5 +495,15 @@ test('createComposerBeamPreview 支持 2D+单离屏 WebGL 共享分发与动态 
   renderer.setItems([]);
   assert.equal(raf.pending.size, 0, '清空条目后停止 RAF');
   assert.equal(rowB.getAttribute('data-agy-sb-gl'), null);
+
+  // 侧边栏行高度紧凑，不挂载雪橇/小猫/星萤图形装饰（仅保留纯流光边框，避免遮挡会话标题与标签）
+  renderer.setItems([
+    { el: rowA, style: 'cat', palette: 'aurora' },
+    { el: rowB, style: 'firefly', palette: 'emerald' },
+  ]);
+  assert.equal(rowA.querySelector('.agy-cb-cat-track'), null, '侧栏行不挂载巡边小猫装饰');
+  assert.equal(rowB.querySelector('.agy-cb-firefly-track'), null, '侧栏行不挂载星萤装饰');
+  renderer.setItems([{ el: rowA, style: 'sleigh', palette: 'crimson' }]);
+  assert.equal(rowA.querySelector('.agy-cb-sleigh-track'), null, '侧栏行不挂载圣诞雪橇装饰');
   renderer.dispose();
 });

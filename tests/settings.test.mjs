@@ -162,9 +162,14 @@ test('localizeHostUi toggle persists and reset restores it', t => {
 
 test('侧栏与输入框的动效、配色各自只接受内置取值，非法值回落默认', t => {
   const { file, store } = withStore(t, 'agy-sb-style-');
-  for (const style of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'sleigh']) {
+  for (const style of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'firefly']) {
     assert.equal(store.set({ sidebarBeamStyle: style }).sidebarBeamStyle, style);
+  }
+  for (const style of ['prism', 'silk', 'comet', 'orbit', 'frost', 'chrome', 'sleigh', 'cat', 'firefly']) {
     assert.equal(store.set({ composerBeamStyle: style }).composerBeamStyle, style);
+  }
+  for (const composerOnly of ['sleigh', 'cat']) {
+    assert.throws(() => store.set({ sidebarBeamStyle: composerOnly }), /设置选项无效/, `侧栏不接受输入框专属动效 ${composerOnly}`);
   }
   for (const palette of ['gemini', 'aurora', 'sunset', 'ocean', 'sakura', 'emerald', 'crimson']) {
     assert.equal(store.set({ sidebarBeamPalette: palette }).sidebarBeamPalette, palette);
