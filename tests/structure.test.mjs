@@ -61,7 +61,7 @@ test('打包必需清单全部存在', async () => {
   }
 });
 
-test('lib 与 scripts 不含出站端点', () => {
+test('lib 与 scripts 仅允许白名单内的只读版本更新检查端点，不含其他出站端点', () => {
   const walk = dir => {
     const out = [];
     const visit = current => {
@@ -74,13 +74,19 @@ test('lib 与 scripts 不含出站端点', () => {
     visit(dir);
     return out;
   };
+  const allowedOutbound = new Set([
+    'lib/update-check.mjs: api.github.com/repos/jicki/agy-tools/contents/package.json?ref=main',
+    'lib/update-check.mjs: github.com/jicki/agy-tools'
+  ]);
   const offenders = [];
   for (const file of [...walk('lib'), ...walk('scripts')]) {
     const text = readFileSync(join(root, file), 'utf8');
-    for (const match of text.matchAll(/https?:\/\/([^\s'"`)]{1,80})/g)) {
+    for (const match of text.matchAll(/https?:\/\/([^\s'"`)]{1,120})/g)) {
       const hostPart = match[1];
       if (/^(127\.0\.0\.1|localhost)(:|\/|$)/.test(hostPart)) continue;
-      offenders.push(`${file}: ${hostPart}`);
+      const entry = `${file}: ${hostPart}`;
+      if (allowedOutbound.has(entry)) continue;
+      offenders.push(entry);
     }
   }
   assert.deepEqual(offenders, []);

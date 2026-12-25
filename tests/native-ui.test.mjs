@@ -3341,17 +3341,18 @@ test('Issue #114: Settings panel renders two groups and places pinOverview below
   };
   const findById = (node, id) => findAll(node, n => n.props?.['data-testid'] === id)[0] || null;
 
-  // Render Settings -> two groups (Appearance, Stats); pinOverview sits right after keepOverviewOpen
+  // Render Settings -> three groups (Appearance, Stats, Version/Update); pinOverview sits right after keepOverviewOpen
   const tree = renderTree(React.createElement(panels.Settings));
   const sections = findAll(tree, n => n.type === 'section');
-  assert.deepEqual(sections.map(sec => sec.props.title), ['外观', '统计']);
+  assert.deepEqual(sections.map(sec => sec.props.title), ['外观', '统计', '版本与更新']);
   const rows = findAll(tree, n => n.type === 'row' && typeof n.props?.['data-testid'] === 'string');
   const rowIds = rows.map(r => r.props['data-testid']);
   assert.deepEqual(rowIds, [
     'agy-setting-row-enabled', 'agy-setting-row-localizeHostUi', 'agy-setting-row-compact', 'agy-setting-row-fontSize',
     'agy-setting-row-contextRing', 'agy-setting-row-speedStats', 'agy-setting-row-quickOverview', 'agy-setting-row-overviewQuota',
     'agy-setting-row-progress', 'agy-setting-row-keepOverviewOpen', 'agy-setting-row-pinOverview', 'agy-setting-row-responseBranch',
-    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamPalette'
+    'agy-setting-row-sidebarBeam', 'agy-setting-row-composerBeam', 'agy-setting-row-composerBeamPalette',
+    'agy-setting-row-version'
   ]);
   assert.equal(findById(tree, 'agy-theme-gallery'), null, '已移除设置页主题画廊');
   const pinRow = rows[rowIds.indexOf('agy-setting-row-pinOverview')];

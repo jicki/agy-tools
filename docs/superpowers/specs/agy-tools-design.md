@@ -175,7 +175,7 @@ Antigravity 启动（由 launcher 带 --remote-debugging-port）
 
 ## 6. 网络与隐私
 
-- 出站连接白名单只有 `127.0.0.1` 回环，用于 CDP 连接与本地控制面；除此之外为零。
+- 出站连接白名单为 `127.0.0.1` 回环（CDP 与本地控制面）以及单一只读版本检查端点 `https://api.github.com/repos/jicki/agy-tools/contents/package.json?ref=main`（仅读版本号，带 ETag 与 6h 缓存，不自动下载执行代码）；除此之外为零。
 - 删除：更新检查与渠道切换、汇率接口、翻译引擎、AI 供应商请求、WebDAV、多设备/SSH 同步、遥测钩子与 jsonl 上报。
 - 不采集任何使用数据；`plugin_data` 下只写设置、额度样本与备份。
 - 宿主自身的网络行为不在范围内，既不改也不拦；约束只针对插件代码——插件不得新增任何远程端点。

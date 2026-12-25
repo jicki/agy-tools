@@ -144,6 +144,10 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
     settingsError: () => '',
     degraded: () => hooks.degraded ?? [],
     clientWarning: () => hooks.clientWarning ?? '',
+    updateInfo: () => hooks.updateInfo ?? null,
+    updateChecking: () => Boolean(hooks.updateChecking),
+    checkUpdate: force => (hooks.onCheckUpdate ? hooks.onCheckUpdate(force) : Promise.resolve(hooks.updateInfo ?? null)),
+    dismissUpdate: ver => (hooks.onDismissUpdate ? hooks.onDismissUpdate(ver) : Promise.resolve(hooks.updateInfo ?? null)),
     state: () => hooks.state ?? { contextWindow: { maxTokens: 200000 } },
     accounts: () => accountsData,
     account: () => hooks.account ?? null,
@@ -1007,6 +1011,62 @@ test('快捷入口角标：上下文高占用不触发状态提醒，仅低额�
   ] }] });
   assert.equal(lowQuota.tone, 'critical');
   assert.ok(lowQuota.callout.includes('额度告急') && !lowQuota.callout.includes('上下文将满') && !lowQuota.callout.includes('上下文已满'));
+});
+
+test('插件版本更新提示：设置页横幅、手动检查与快捷入口提醒支持忽略与跳转', () => {
+  const checked = [];
+  const dismissed = [];
+  const openedTabs = [];
+  const updateInfo = {
+    currentVersion: '3.1.3',
+    latestVersion: '3.2.0',
+    hasUpdate: true,
+    dismissed: false,
+    dismissedVersion: '',
+    checkedAt: Date.now(),
+    checking: false,
+    error: '',
+    repoUrl: 'https://github.com/jicki/agy-tools'
+  };
+  const ui = createOverviewHarness(null, { language: 'zh-CN' }, {
+    updateInfo,
+    onCheckUpdate: force => { checked.push(force); return Promise.resolve(updateInfo); },
+    onDismissUpdate: ver => { dismissed.push(ver); return Promise.resolve({ ...updateInfo, dismissed: true, dismissedVersion: ver }); },
+    onOpenManagement: tab => openedTabs.push(tab)
+  });
+
+  // 设置页：显示顶部更新横幅与版本行，支持手动检查与忽略
+  const settingsTree = ui.renderSettings();
+  const banner = ui.find(settingsTree, 'agy-update-banner');
+  assert.ok(banner, '有新版本时设置页显示顶部更新横幅');
+  assert.ok(ui.collectText(banner).includes('v3.2.0'));
+  const checkBtn = ui.find(settingsTree, 'agy-check-update-btn');
+  assert.ok(checkBtn, '设置页提供手动检查更新按钮');
+  checkBtn.props.onClick();
+  assert.deepEqual(checked, [true]);
+  ui.find(settingsTree, 'agy-update-dismiss').props.onClick();
+  assert.deepEqual(dismissed, ['3.2.0']);
+
+  // 标题栏快捷入口：仅新版本时用 info 档位提示，支持跳转设置页与忽略此版本
+  const quickTree = ui.renderQuickPopover();
+  const badge = ui.find(quickTree, 'agy-quick-trigger-badge');
+  const callout = ui.find(quickTree, 'agy-quick-alert-callout');
+  assert.equal(badge?.props['data-tone'], 'info');
+  assert.equal(callout?.props['data-tone'], 'info');
+  assert.ok(ui.collectText(callout).includes('发现新版本：v3.2.0'));
+  ui.find(quickTree, 'agy-quick-alert-open-settings').props.onClick();
+  assert.deepEqual(openedTabs, ['settings']);
+  ui.find(quickTree, 'agy-quick-alert-ack').props.onClick();
+  assert.deepEqual(dismissed, ['3.2.0', '3.2.0']);
+  ui.dispose();
+
+  // 已忽略该版本时，设置页横幅与快捷入口均不再提醒
+  const mutedUi = createOverviewHarness(null, { language: 'zh-CN' }, {
+    updateInfo: { ...updateInfo, dismissed: true, dismissedVersion: '3.2.0' }
+  });
+  assert.equal(mutedUi.find(mutedUi.renderSettings(), 'agy-update-banner'), null);
+  assert.equal(mutedUi.find(mutedUi.renderQuickPopover(), 'agy-quick-alert-callout'), null);
+  mutedUi.dispose();
 });
 
 test('设置页侧栏流光：预览卡显示活跃任务数，点击示例卡切换动效，配色与标签可调', () => {
