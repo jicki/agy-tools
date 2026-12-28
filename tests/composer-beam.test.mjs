@@ -726,3 +726,25 @@ test('createComposerBeam 优先使用 isConversationRunning，并在连续输入
   assert.equal(docListeners.get('input')?.size || 0, 0, 'dispose 解绑 input 监听器');
   assert.equal(docListeners.get('beforeinput')?.size || 0, 0, 'dispose 解绑 beforeinput 监听器');
 });
+
+test('巡边小猫顶边装饰渲染带纹理与滚动动画的毛线球 SVG，并隔离多实例 defs ID', () => {
+  const f1 = setup({
+    withGl: true,
+    running: [{ id: 'c1', status: 'running' }],
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'cat', composerBeamPalette: 'aurora' },
+  });
+  const track = f1.card.querySelector('.agy-cb-cat-track');
+  const yarn = track?.querySelector('.agy-cb-cat-dot');
+  assert.ok(yarn, '存在毛线球节点');
+  assert.match(yarn.innerHTML, /class="agy-cb-cat-yarn-svg"/, '毛线球使用专属 SVG');
+  assert.match(yarn.innerHTML, /class="agy-cb-cat-yarn-spin"/, '包含滚转动画组');
+  assert.match(yarn.innerHTML, /class="agy-cb-cat-yarn-tail"/, '包含卷曲毛线尾');
+  assert.match(yarn.innerHTML, /id="agyYarnBase_\d+"/, '渐变 ID 含唯一后缀');
+  assert.match(yarn.innerHTML, /id="agyYarnClip_\d+"/, '裁切路径 ID 含唯一后缀');
+  assert.doesNotMatch(yarn.innerHTML, /id="agyYarnBase"|id="agyYarnClip"/, '原始未带后缀的 defs ID 已替换');
+  const styleText = f1.head.children[0]?.textContent || '';
+  assert.match(styleText, /@keyframes agy-cb-cat-yarn-spin\{/, '包含毛线球自转滚动关键帧');
+  assert.match(styleText, /@keyframes agy-cb-cat-yarn-tail\{/, '包含毛线尾轻摆关键帧');
+  assert.match(styleText, /\.agy-cb-cat-track\[data-active="false"\][^}]*\.agy-cb-cat-yarn-spin/, '空闲时暂停毛线球旋转动画');
+  f1.beam.dispose();
+});
