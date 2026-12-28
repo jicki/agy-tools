@@ -820,3 +820,40 @@ test('Issue #470: defaultBranchTitle follows agy-tools language when localizeHos
   liveSettings.language = 'zh-TW';
   assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
 });
+
+test('isConversationRunning 快速判定单个会话运行态，无需全量构造会话目录', () => {
+  let queryAllCalls = 0;
+  const summaries = {
+    'conv-run': { status: 2, summary: 'Running' },
+    'conv-wait': { status: 1, waitingSteps: [{ id: 'w1' }], summary: 'Waiting' },
+    'conv-idle': { status: 1, summary: 'Idle' },
+    'conv-arch': { status: 2, annotations: { archived: true } },
+    'conv-parent': { status: 1, summary: 'Parent' },
+    'conv-sub': { status: 2, parentConversationId: 'conv-parent', nestingDepth: 1 }
+  };
+  const rootEl = {
+    __reactFiber$test: {
+      tag: 10,
+      memoizedProps: { value: { store: { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} } } },
+      return: null
+    }
+  };
+  const ctx = vm.createContext({
+    document: {
+      querySelector: () => rootEl,
+      querySelectorAll: () => { queryAllCalls += 1; return []; }
+    },
+    location: { pathname: '/c/conv-idle' }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), ctx);
+
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning('conv-run'), true);
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning('conv-wait'), true);
+  assert.equal(queryAllCalls, 0, '主状态已明确运行/等待时直接命中，不扫描输入框 DOM');
+
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning('conv-arch'), false);
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning('conv-idle'), false);
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning('conv-parent'), true, '存在活跃子会话时父会话判定为运行中');
+  assert.equal(ctx.__agyNativeAdapter.isConversationRunning(''), false);
+  ctx.__agyNativeAdapter.dispose();
+});

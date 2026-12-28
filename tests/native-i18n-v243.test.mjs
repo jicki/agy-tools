@@ -202,3 +202,106 @@ test('2.43.0 DOM 边界：白名单控件翻译 aria-label 并支持还原；侧
   assert.equal(sidePrefixText.nodeValue, 'Side Question:');
   ctx.__agyLocalization.dispose();
 });
+
+test('输入框 contenteditable 内部高频输入与大量粘贴在 MutationObserver 入口短路，不触发复杂 closest 或大文本扫描', () => {
+  const body = makeNode('body');
+  const editable = makeNode('div', { contenteditable: 'true', placeholder: 'Ask anything' });
+  const paragraph = makeNode('p');
+  const text = makeText('a'.repeat(50000));
+  paragraph.append(text);
+  editable.append(paragraph);
+  body.append(editable);
+
+  let observerCb = null;
+  const ctx = {
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
+    MutationObserver: class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() {}
+    },
+    document: {
+      body,
+      createTreeWalker(root, _mask, filter) {
+        const nodes = [];
+        const visit = el => {
+          for (const child of el.childNodes || []) {
+            if (child.nodeType === 1) {
+              if (filter.acceptNode(child) === 2) continue;
+              nodes.push(child);
+              visit(child);
+            } else if (child.nodeType === 3) {
+              nodes.push(child);
+            }
+          }
+        };
+        visit(root);
+        let i = -1;
+        return { nextNode: () => nodes[++i] || null };
+      },
+      querySelectorAll: () => []
+    }
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(i18nSource, ctx);
+
+  assert.equal(typeof observerCb, 'function', 'observer 已注册');
+
+  let closestCalls = 0;
+  const instrumentClosest = el => {
+    const orig = el.closest.bind(el);
+    el.closest = sel => { closestCalls += 1; return orig(sel); };
+  };
+  instrumentClosest(editable);
+  instrumentClosest(paragraph);
+
+  // 1) 模拟超长文本节点高频 characterData 编辑
+  text.nodeValue = `${text.nodeValue}x`;
+  observerCb([{ type: 'characterData', target: text }]);
+  assert.equal(closestCalls, 0, 'contenteditable 内 characterData 不触发 closest 复杂选择器匹配');
+
+  // 2) 模拟一次性粘贴 500 个段落节点 + 删除 200 个旧段落节点
+  const pasted = [];
+  for (let i = 0; i < 500; i++) {
+    const p = makeNode('p');
+    const t = makeText(`Memory line ${i}`);
+    p.append(t);
+    instrumentClosest(p);
+    editable.append(p);
+    pasted.push(p);
+  }
+  const removed = [];
+  for (let i = 0; i < 200; i++) removed.push(makeNode('p'));
+  observerCb([{ type: 'childList', target: editable, addedNodes: pasted, removedNodes: removed }]);
+  assert.equal(closestCalls, 0, 'contenteditable 内大量 childList 增删直接短路，零 closest 调用');
+  assert.equal(pasted[0].childNodes[0].nodeValue, 'Memory line 0', '粘贴文本不被翻译');
+
+  // 3) 模拟 contenteditable 内部后代元素的属性变更
+  paragraph.setAttribute('aria-label', 'Turn 1 of 2');
+  observerCb([{ type: 'attributes', target: paragraph, attributeName: 'aria-label' }]);
+  assert.equal(closestCalls, 0, 'contenteditable 内部后代属性变更直接短路');
+  assert.equal(paragraph.getAttribute('aria-label'), 'Turn 1 of 2');
+
+  // 4) contenteditable 自身的本地化属性变更依然正常汉化
+  editable.setAttribute('placeholder', 'Ask anything, @ to mention, / for actions');
+  observerCb([{ type: 'attributes', target: editable, attributeName: 'placeholder' }]);
+  assert.equal(editable.getAttribute('placeholder'), '输入消息，@ 引用，/ 选择操作', 'contenteditable 自身 placeholder 属性仍正常翻译');
+
+  // 5) 若曾被翻译的文本节点被移入 contenteditable，仍会被安全还原原文
+  const outsideBtn = makeNode('button');
+  const translatedText = makeText('Trust');
+  outsideBtn.append(translatedText);
+  body.append(outsideBtn);
+  observerCb([{ type: 'childList', target: body, addedNodes: [outsideBtn], removedNodes: [] }]);
+  assert.equal(translatedText.nodeValue, '信任');
+
+  const movedHost = makeNode('span');
+  movedHost.append(translatedText);
+  editable.append(movedHost);
+  observerCb([{ type: 'childList', target: editable, addedNodes: [translatedText], removedNodes: [] }]);
+  assert.equal(translatedText.nodeValue, 'Trust', '曾被翻译的节点移入 contenteditable 后恢复原文');
+
+  ctx.__agyLocalization.dispose();
+});

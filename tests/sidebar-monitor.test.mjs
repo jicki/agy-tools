@@ -308,3 +308,33 @@ test('悬停宿主行时状态标签让位，避免被归档 / 更多按钮压�
     '用 visibility 隐藏标签：不改变行宽，悬停时标题不会跳动'
   );
 });
+
+test('文档隐藏时定时轮询跳过扫描，恢复可见后立即同步', () => {
+  const runningRow = row('c1');
+  let queryCalls = 0;
+  const adapter = {
+    runningConversations() { queryCalls += 1; return [{ id: 'c1', status: 'running' }]; },
+    unreadConversations: () => [],
+  };
+  const listeners = new Map();
+  const doc = makeDoc([runningRow]);
+  doc.addEventListener = (name, fn) => {
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(fn);
+  };
+  doc.removeEventListener = (name, fn) => { listeners.get(name)?.delete(fn); };
+
+  const { monitor, timers } = load(doc, adapter);
+  assert.equal(queryCalls, 1, '初始化同步一次');
+
+  doc.hidden = true;
+  timers.created[0].fn();
+  assert.equal(queryCalls, 1, '文档隐藏期间定时器不执行扫描');
+
+  doc.hidden = false;
+  for (const fn of listeners.get('visibilitychange') || []) fn();
+  assert.equal(queryCalls, 2, '恢复可见后立即同步');
+
+  monitor.dispose();
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 0, 'dispose 解绑 visibilitychange');
+});

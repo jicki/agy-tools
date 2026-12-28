@@ -785,7 +785,14 @@ test('long-conversation mount skips redundant document style writes, skips uncha
 
   // Mutations inside [contenteditable], [data-markdown-root], or [data-agy-ext-root] (plus direct [data-agy-ext-root] childList nodes) should be ignored completely
   const timersBefore = timers.length;
-  observerCb([{ target: { closest: sel => sel.includes('[contenteditable]') ? {} : null } }]);
+  let editableClosestCalls = 0;
+  const editableTarget = { closest: sel => { editableClosestCalls += 1; return sel.includes('[contenteditable]') ? {} : null; } };
+  observerCb([
+    { type: 'childList', target: editableTarget, addedNodes: [], removedNodes: [] },
+    { type: 'childList', target: editableTarget, addedNodes: [], removedNodes: [] },
+    { type: 'childList', target: editableTarget, addedNodes: [], removedNodes: [] },
+  ]);
+  assert.equal(editableClosestCalls, 1, '同批次中相同 contenteditable target 仅执行一次 closest 检查');
   observerCb([{ target: { closest: sel => sel.includes('[data-markdown-root]') ? {} : null } }]);
   observerCb([{ target: { closest: sel => sel.includes('[data-agy-ext-root]') ? {} : null } }]);
   observerCb([{ type: 'childList', target: { closest: () => null }, addedNodes: [{ nodeType: 1, matches: sel => sel.includes('[data-agy-ext-root]') }], removedNodes: [] }]);
@@ -806,6 +813,19 @@ test('long-conversation mount skips redundant document style writes, skips uncha
   lastTimer.fn();
   assert.equal(styleWrites, writesAfterBoot);
   assert.equal(renderCount, rendersAfterBoot);
+
+  // Continuous typing inside [contenteditable] defers non-ignored mounts until typing pauses
+  const onInput = p.callbacks.get('input')?.[0];
+  assert.ok(onInput);
+  const timersBeforeTyping = timers.length;
+  onInput({ target: { nodeType: 1, closest: sel => sel.includes('[contenteditable]') ? {} : null } });
+  const releaseTypingTimer = timers.at(-1);
+  const timersAfterInput = timers.length;
+  assert.ok(timersAfterInput > timersBeforeTyping);
+  observerCb([{ target: { closest: () => null } }]);
+  assert.equal(timers.length, timersAfterInput, '连续输入期间延后非紧急 mount');
+  releaseTypingTimer.fn();
+  assert.ok(timers.length > timersAfterInput, '停手防抖结束后自动补齐 deferred mount');
   p.context.__agyPowertools.dispose();
 });
 

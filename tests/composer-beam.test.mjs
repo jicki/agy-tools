@@ -123,10 +123,11 @@ function makeRaf() {
   };
 }
 
-function setup({ withGl, running = [], hidden = false, options } = {}) {
+function setup({ withGl, running = [], hidden = false, options, activeId = 'c1', composerCascadeId, ResizeObserver } = {}) {
   const card = element('div');
   card.style = {};
-  card.getBoundingClientRect = () => ({ width: 320, height: 96 });
+  let rectCalls = 0, styleCalls = 0;
+  card.getBoundingClientRect = () => { rectCalls += 1; return { width: 320, height: 96 }; };
   card.clientWidth = 320;
   card.clientHeight = 96;
   const documentElement = element('html');
@@ -159,22 +160,30 @@ function setup({ withGl, running = [], hidden = false, options } = {}) {
   const gl = glx.gl;
   const raf = makeRaf();
   let items = running;
-  const adapter = { runningConversations: () => items };
+  let currentActiveId = activeId;
+  const adapter = {
+    runningConversations: () => items,
+    ...(typeof composerCascadeId === 'function' ? { composerCascadeId } : {}),
+  };
   const context = vm.createContext({ console });
-  vm.runInContext(`${code}\nglobalThis.createComposerBeam = createComposerBeam;\nglobalThis.CB_PALETTE_HEX = CB_PALETTE_HEX;`, context);
+  vm.runInContext(`${code}\nglobalThis.createComposerBeam = createComposerBeam;\nglobalThis.CB_PALETTE_HEX = CB_PALETTE_HEX;\nglobalThis.CB_FRAG = CB_FRAG;`, context);
   const beam = context.createComposerBeam({
     document: doc,
     window: win,
     adapter,
     options: () => options || { enabled: true, composerBeam: true },
-    activeId: () => '',
-    getComputedStyle: () => ({ position: 'relative', borderTopLeftRadius: '16px', borderRadius: '16px' }),
+    activeId: () => currentActiveId,
+    getComputedStyle: () => { styleCalls += 1; return { position: 'relative', borderTopLeftRadius: '16px', borderRadius: '16px' }; },
     requestAnimationFrame: raf.request,
     cancelAnimationFrame: raf.cancel,
+    ...(ResizeObserver ? { ResizeObserver } : {}),
   });
   return {
-    beam, card, doc, win, raf, head, created, gl, glCalls: glx.calls, paletteHex: context.CB_PALETTE_HEX,
+    beam, card, doc, win, raf, head, created, gl, glCalls: glx.calls, paletteHex: context.CB_PALETTE_HEX, fragSrc: context.CB_FRAG,
+    get rectCalls() { return rectCalls; },
+    get styleCalls() { return styleCalls; },
     setRunning(next) { items = next; },
+    setActiveId(next) { currentActiveId = next; },
   };
 }
 
@@ -506,4 +515,214 @@ test('createComposerBeamPreview 支持 2D+单离屏 WebGL 共享分发与动态 
   renderer.setItems([{ el: rowA, style: 'sleigh', palette: 'crimson' }]);
   assert.equal(rowA.querySelector('.agy-cb-sleigh-track'), null, '侧栏行不挂载圣诞雪橇装饰');
   renderer.dispose();
+});
+
+test('新建会话页与非运行会话不因后台其他会话运行而误亮，支持通过 composerCascadeId 解析归属', () => {
+  const blank = setup({
+    withGl: true,
+    activeId: '',
+    running: [{ id: 'bg-1', status: 'running' }],
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'cat' },
+  });
+  assert.equal(blank.raf.calls.length, 0, '首页无会话 id 时不启动 RAF');
+  assert.equal(blank.card.querySelector('.agy-composer-beam').style.display, 'none');
+  const catTrack = blank.card.querySelector('.agy-cb-cat-track');
+  assert.equal(catTrack?.getAttribute('data-active'), 'false', '首页不激活小猫装饰');
+  assert.equal(blank.rectCalls, 0, '空闲新建会话页不触发 getBoundingClientRect');
+  blank.beam.sync();
+  blank.beam.sync();
+  assert.equal(blank.rectCalls, 0, '重复空闲轮询不触发同步重排');
+  blank.beam.dispose();
+
+  const other = setup({
+    withGl: true,
+    activeId: 'idle-2',
+    running: [{ id: 'bg-1', status: 'running' }],
+    options: { enabled: true, composerBeam: true, composerBeamStyle: 'cat' },
+  });
+  assert.equal(other.raf.calls.length, 0, '切到空闲会话时不激活流光');
+  other.setActiveId('bg-1');
+  other.beam.sync();
+  assert.equal(other.raf.calls.length, 1, '切回运行中会话后激活流光');
+  other.beam.dispose();
+
+  const viaCard = setup({
+    withGl: true,
+    activeId: '',
+    composerCascadeId: el => (el ? 'bg-1' : ''),
+    running: [{ id: 'bg-1', status: 'running' }],
+    options: { enabled: true, composerBeam: true },
+  });
+  assert.equal(viaCard.raf.calls.length, 1, '能从卡片解析出归属会话 id 且正在运行时正常激活');
+  viaCard.beam.dispose();
+});
+
+test('CB_FRAG 内侧空白区执行 discard 早期剔除，且 ResizeObserver 存在时不反复读布局', () => {
+  const observed = [];
+  let roCb = null;
+  class FakeResizeObserver {
+    constructor(cb) { roCb = cb; }
+    observe(target) { observed.push(target); }
+    disconnect() { observed.length = 0; }
+  }
+  const fixture = setup({
+    withGl: true,
+    activeId: 'c1',
+    running: [{ id: 'c1', status: 'running' }],
+    ResizeObserver: FakeResizeObserver,
+  });
+  assert.match(fixture.fragSrc, /if\(sd>u_pad\|\|-sd>maxIn\)\{discard;\}/, '着色器在 perimeterParam 之前对内外无效像素执行 discard');
+  assert.match(fixture.fragSrc, /1\.0-smoothstep\(maxIn-6\.0,maxIn,inDist\)/, '内侧剔除边界平滑过渡无硬边');
+  assert.equal(observed.length, 1, '挂载 ResizeObserver 监听卡片尺寸');
+  assert.equal(fixture.rectCalls, 1, '首次激活仅测量一次尺寸');
+  fixture.beam.sync();
+  fixture.beam.sync();
+  assert.equal(fixture.rectCalls, 1, '后续 sync 轮询直接复用缓存尺寸');
+
+  roCb([{ target: fixture.card, borderBoxSize: [{ inlineSize: 640, blockSize: 380 }] }]);
+  fixture.raf.run(fixture.raf.calls.at(-1), 32);
+  assert.equal(fixture.rectCalls, 1, 'ResizeObserver 直接更新尺寸，零 getBoundingClientRect');
+  assert.equal(fixture.card.querySelector('.agy-composer-beam').height, 400, '画布高度随 ResizeObserver 同步更新（380 + 20）');
+  fixture.beam.dispose();
+  assert.equal(observed.length, 0, 'dispose 断开 ResizeObserver');
+});
+
+test('createComposerBeamPreview 逐帧渲染缓存尺寸，避免每帧 getBoundingClientRect 与 getComputedStyle 强制重排', () => {
+  const documentElement = element('html');
+  documentElement.classList = { contains: () => false };
+  const head = element('head');
+  const doc = {
+    documentElement,
+    head,
+    hidden: false,
+    createElement(tag) {
+      const el = element(tag);
+      if (tag === 'canvas') {
+        el.getContext = type => {
+          if (type === '2d') return { clearRect() {}, drawImage() {} };
+          if (type === 'webgl' || type === 'experimental-webgl') return fakeGl().gl;
+          return null;
+        };
+      }
+      return el;
+    },
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = { addEventListener() {}, removeEventListener() {} };
+  const raf = makeRaf();
+  let rectCalls = 0, styleCalls = 0;
+  const rowA = element('div');
+  rowA.getBoundingClientRect = () => { rectCalls += 1; return { width: 220, height: 36 }; };
+  let roCb = null;
+  const observed = new Set();
+  class FakeResizeObserver {
+    constructor(cb) { roCb = cb; }
+    observe(el) { observed.add(el); }
+    unobserve(el) { observed.delete(el); }
+    disconnect() { observed.clear(); }
+  }
+  const context = vm.createContext({ console });
+  vm.runInContext(`${code}\nglobalThis.createComposerBeamPreview = createComposerBeamPreview;`, context);
+  const renderer = context.createComposerBeamPreview({
+    document: doc,
+    window: win,
+    pad: 4,
+    markAttr: 'data-agy-sb-gl',
+    useFallback: false,
+    getComputedStyle: () => { styleCalls += 1; return { borderTopLeftRadius: '8px' }; },
+    ResizeObserver: FakeResizeObserver,
+    requestAnimationFrame: raf.request,
+    cancelAnimationFrame: raf.cancel,
+  });
+
+  renderer.setItems([{ el: rowA, style: 'prism', palette: 'gemini' }]);
+  assert.equal(observed.has(rowA), true);
+  let ts = 16;
+  for (let i = 0; i < 10; i++) {
+    raf.run(raf.calls.at(-1), ts);
+    ts += 16;
+  }
+  assert.equal(rectCalls, 1, '连续 10 帧只测量一次 getBoundingClientRect');
+  assert.equal(styleCalls, 1, '连续 10 帧只读取一次 getComputedStyle');
+
+  roCb([{ target: rowA, borderBoxSize: [{ inlineSize: 260, blockSize: 40 }] }]);
+  raf.run(raf.calls.at(-1), ts);
+  assert.equal(rectCalls, 1, 'ResizeObserver 更新尺寸无需再调 getBoundingClientRect');
+  assert.equal(styleCalls, 2, '尺寸变更后刷新一次圆角样式');
+  assert.equal(rowA.children[0]?.width, 268, '画布宽度更新为 260 + 8');
+
+  renderer.dispose();
+  assert.equal(observed.size, 0, 'dispose 释放 ResizeObserver');
+});
+
+test('createComposerBeam 优先使用 isConversationRunning，并在连续输入期间自动降帧', () => {
+  const docListeners = new Map();
+  const card = element('div');
+  card.style = {};
+  card.getBoundingClientRect = () => ({ width: 360, height: 120 });
+  const documentElement = element('html');
+  documentElement.classList = { contains: () => false };
+  const head = element('head');
+  const glx = fakeGl();
+  const doc = {
+    documentElement,
+    head,
+    hidden: false,
+    createElement(tag) {
+      const el = element(tag);
+      if (tag === 'canvas') el.getContext = type => ((type === 'webgl' || type === 'experimental-webgl') ? glx.gl : null);
+      return el;
+    },
+    querySelector: selector => (selector === '.surface-composer-card' ? card : null),
+    addEventListener(name, fn) {
+      if (!docListeners.has(name)) docListeners.set(name, new Set());
+      docListeners.get(name).add(fn);
+    },
+    removeEventListener(name, fn) {
+      docListeners.get(name)?.delete(fn);
+    },
+  };
+  const win = { addEventListener() {}, removeEventListener() {} };
+  const raf = makeRaf();
+  let fullListCalls = 0, fastCalls = 0;
+  const adapter = {
+    runningConversations() { fullListCalls += 1; return [{ id: 'c1', status: 'running' }]; },
+    isConversationRunning(id) { fastCalls += 1; return id === 'c1'; },
+  };
+  const context = vm.createContext({ console });
+  vm.runInContext(`${code}\nglobalThis.createComposerBeam = createComposerBeam;`, context);
+  const beam = context.createComposerBeam({
+    document: doc,
+    window: win,
+    adapter,
+    options: () => ({ enabled: true, composerBeam: true }),
+    activeId: () => 'c1',
+    getComputedStyle: () => ({ position: 'relative', borderTopLeftRadius: '16px' }),
+    requestAnimationFrame: raf.request,
+    cancelAnimationFrame: raf.cancel,
+  });
+
+  assert.equal(fastCalls, 1, '优先走轻量 isConversationRunning');
+  assert.equal(fullListCalls, 0, '不再调用全量 runningConversations');
+
+  // 第 1 帧正常绘制
+  raf.run(raf.calls.at(-1), 100);
+  assert.equal(glx.calls.draw, 1);
+
+  // 触发 contenteditable 输入事件，260ms 窗口内 <45ms 的中间帧应跳过绘制
+  const editable = { nodeType: 1, tagName: 'DIV', hasAttribute: attr => attr === 'contenteditable', parentElement: null };
+  for (const fn of docListeners.get('input') || []) fn({ target: editable });
+  raf.run(raf.calls.at(-1), 116);
+  raf.run(raf.calls.at(-1), 132);
+  assert.equal(glx.calls.draw, 1, '输入活跃窗口内跳过间隔不足 45ms 的中间帧');
+
+  // 间隔达到 48ms 后正常绘制下一帧
+  raf.run(raf.calls.at(-1), 148);
+  assert.equal(glx.calls.draw, 2, '达到节流间隔后继续平滑渲染');
+
+  beam.dispose();
+  assert.equal(docListeners.get('input')?.size || 0, 0, 'dispose 解绑 input 监听器');
+  assert.equal(docListeners.get('beforeinput')?.size || 0, 0, 'dispose 解绑 beforeinput 监听器');
 });
