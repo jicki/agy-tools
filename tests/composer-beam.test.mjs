@@ -742,9 +742,15 @@ test('巡边小猫顶边装饰渲染带纹理与滚动动画的毛线球 SVG，�
   assert.match(yarn.innerHTML, /id="agyYarnBase_\d+"/, '渐变 ID 含唯一后缀');
   assert.match(yarn.innerHTML, /id="agyYarnClip_\d+"/, '裁切路径 ID 含唯一后缀');
   assert.doesNotMatch(yarn.innerHTML, /id="agyYarnBase"|id="agyYarnClip"/, '原始未带后缀的 defs ID 已替换');
+  assert.match(yarn.innerHTML, /#F97316/i, '毛线球固定使用暖橘橙色（贴合 🧶 配色）');
+  assert.doesNotMatch(yarn.innerHTML, /var\(--agy-cb-c1\)/, '毛线球不再随蓝色系主题变成蓝色');
   const styleText = f1.head.children[0]?.textContent || '';
+  assert.match(styleText, /@keyframes agy-cb-cat-swat\{/, '包含小猫抬爪拍踢毛线球关键帧');
+  assert.match(styleText, /@keyframes agy-cb-cat-dot-mini\{/, '包含预览卡小猫拍球因果轨迹关键帧');
   assert.match(styleText, /@keyframes agy-cb-cat-yarn-spin\{/, '包含毛线球自转滚动关键帧');
   assert.match(styleText, /@keyframes agy-cb-cat-yarn-tail\{/, '包含毛线尾轻摆关键帧');
-  assert.match(styleText, /\.agy-cb-cat-track\[data-active="false"\][^}]*\.agy-cb-cat-yarn-spin/, '空闲时暂停毛线球旋转动画');
+  assert.match(styleText, /\.agy-cb-cat-track\[data-active="false"\][^}]*\.agy-cb-cat-swat[^}]*\.agy-cb-cat-yarn-spin/, '空闲时同步暂停小猫拍爪与毛线球动画');
+  const catFlip = track?.querySelector('.agy-cb-cat-mover')?.children?.[0];
+  assert.match(catFlip?.innerHTML || '', /class="agy-cb-cat-swat"/, '小猫蹲坐姿态包含可拍击前爪组');
   f1.beam.dispose();
 });
