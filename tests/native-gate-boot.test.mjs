@@ -114,3 +114,70 @@ test('evaluateClientGate：软门禁只提示不拦截', () => {
   assert.equal(evaluateClientGate(ua('2.99.0'), true).verified, true, 'AGY_TOOLS_FORCE_UI 视为已验证');
   assert.equal(evaluateClientGate('').verified, true, '读不到版本时不提示');
 });
+
+test('boot 等待 React/createFileRoute 就绪期间保留 __agyClientGate，不在首轮误删', () => {
+  const scheduled = [];
+  const warnings = [];
+  const ctx = {
+    location: { origin },
+    navigator: { userAgent: ua('2.99.0') },
+    console: { warn: (...a) => warnings.push(a.join(' ')), error() {}, log() {} },
+    setTimeout: fn => { scheduled.push(fn); return scheduled.length; },
+    clearTimeout() {},
+    document: { head: null, body: null, readyState: 'loading' }
+  };
+  ctx.window = ctx;
+  ctx.top = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(nativeSource(origin, []), ctx);
+
+  assert.equal(scheduled.length, 1, '首轮未就绪应调度重试');
+  assert.ok(ctx.__agyClientGate, '首轮等待期间不能提前删除 __agyClientGate');
+
+  ctx.document.head = {};
+  ctx.document.body = {};
+  ctx.ReactDOM = { createRoot() {} };
+  ctx.React = {};
+  ctx.createFileRoute = () => opts => opts;
+  scheduled[0]();
+
+  assert.equal(ctx.__agyClientGate, undefined, '就绪执行后清理 __agyClientGate');
+  assert.equal(ctx.__agyPowertools?.supported, false, '重试后软门禁仍能正确挂停用占位');
+  assert.ok(warnings.some(w => w.includes('2.99.0 未经验证')));
+});
+
+test('同版本健康恢复在 bridgeScope 失败时不提前销毁仍在运行的插件实例', async () => {
+  let disposedCount = 0;
+  const hash = nativeBundleHash();
+  const existing = {
+    version: pluginVersion,
+    bundleHash: hash,
+    status: { healthy: false },
+    dispose() { disposedCount += 1; }
+  };
+  const ctx = {
+    location: { origin },
+    navigator: { userAgent: ua('2.43.1') },
+    console: { warn() {}, error() {}, log() {} },
+    setTimeout: () => 0,
+    clearTimeout() {},
+    document: { head: {}, body: {}, readyState: 'complete' },
+    ReactDOM: { createRoot() {} },
+    React: {},
+    createFileRoute: () => opts => opts,
+    __agyPowertools: existing,
+    __agyPowertoolsHost(raw) {
+      const req = JSON.parse(raw);
+      queueMicrotask(() => ctx.__agyPowertoolsReceive?.(req.id, { error: 'transient bridge failure' }));
+    }
+  };
+  ctx.window = ctx;
+  ctx.top = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(nativeSource(origin, []), ctx);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(disposedCount, 0, '同版本同 hash 恢复若 bridgeScope 失败，不得提前 dispose 原实例');
+  assert.equal(ctx.__agyPowertools, existing);
+  assert.equal(ctx.__agyNativeBootPending, undefined);
+});

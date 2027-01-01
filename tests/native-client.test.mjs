@@ -857,3 +857,73 @@ test('isConversationRunning 快速判定单个会话运行态，无需全量构�
   assert.equal(ctx.__agyNativeAdapter.isConversationRunning(''), false);
   ctx.__agyNativeAdapter.dispose();
 });
+
+test('parseActiveConversationId handles split panes, Swarm _view tokens, and cascadeId query fallback', () => {
+  const ctx = vm.createContext({
+    document: { querySelector: () => null, querySelectorAll: () => [] },
+    location: { pathname: '/c/conv-a+conv-b', search: '?focused=conv-b' }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), ctx);
+  const parse = ctx.__agyNativeAdapter.parseActiveConversationId;
+
+  assert.equal(parse('/c/conv-1', ''), 'conv-1');
+  assert.equal(parse('/c/conv-a+conv-b', '?focused=conv-b'), 'conv-b');
+  assert.equal(parse('/c/conv-a+conv-b', '?focused=conv-a'), 'conv-a');
+  assert.equal(parse('/c/conv-a+_view:eyJ2Ijoic3dhcm0ifQ', '?focused=_view:eyJ2Ijoic3dhcm0ifQ'), 'conv-a');
+  assert.equal(parse('/c/_view:eyJ2Ijoic3dhcm0ifQ+conv-a', ''), 'conv-a');
+  assert.equal(parse('/c/conv-a%2B_view%3AeyJ2Ijoic3dhcm0ifQ', ''), 'conv-a');
+  assert.equal(parse('/c/_view:eyJ2Ijoic3dhcm0ifQ', ''), '');
+  assert.equal(parse('/c/_new', ''), '');
+  assert.equal(parse('/view/swarm', ''), '');
+  assert.equal(parse('/', '?cascadeId=conv-q'), 'conv-q');
+  assert.equal(ctx.__agyNativeAdapter.fiber(null), undefined);
+  assert.deepEqual([...ctx.__agyNativeAdapter.providers(null)], []);
+  ctx.__agyNativeAdapter.dispose();
+});
+
+test('router/store/service fall back to #root __reactContainer$ traversal when sidebar and composer are hidden, and executionState reads agent-input-box', () => {
+  const fakeRouter = { navigate() {}, buildRouteTree() {}, subscribe() { return () => {}; } };
+  const fakeStore = { getState: () => ({ trajectorySummaries: { summaries: {} } }), dispatch() {} };
+  const fakeService = { forkConversation() {} };
+  const routerNode = { tag: 10, memoizedProps: { value: fakeRouter }, sibling: null, child: null };
+  const storeNode = { tag: 10, memoizedProps: { value: { store: fakeStore } }, sibling: routerNode, child: null };
+  const serviceNode = { tag: 10, memoizedProps: { value: fakeService }, sibling: storeNode, child: null };
+  const containerRoot = { tag: 3, child: serviceNode, sibling: null, return: null };
+  const rootDiv = { '__reactContainer$test': { stateNode: { current: containerRoot } }, firstElementChild: null };
+
+  const snapshot = { conversationId: 'conv-243', status: 2, turns: [{ startStepIndex: 3 }], executorMetadata: { terminationReason: 0 } };
+  const inputBox = {
+    '__reactFiber$test': {
+      tag: 10,
+      memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => snapshot } } } } },
+      return: null
+    }
+  };
+  let showComposer = false;
+  const ctx = vm.createContext({
+    document: {
+      body: { firstElementChild: rootDiv },
+      querySelector: sel => {
+        if (sel === '#root') return rootDiv;
+        if (showComposer && sel.includes('agent-input-box')) return inputBox;
+        return null;
+      },
+      querySelectorAll: sel => (showComposer && sel.includes('agent-input-box') ? [inputBox] : [])
+    },
+    location: { pathname: '/view/swarm', search: '' }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), ctx);
+  const ad = ctx.__agyNativeAdapter;
+
+  assert.equal(ad.router(), fakeRouter, '侧栏与输入框未挂载时应回落扫描 #root Fiber 树找到 router');
+  assert.equal(ad.store(), fakeStore, '应回落找到 Redux store');
+  assert.equal(ad.service(), fakeService, '应回落找到 conversation service');
+
+  showComposer = true;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(ad.executionState('conv-243'))),
+    { conversationId: 'conv-243', status: 2, turnStartStepIndex: 3, terminationReason: 0 },
+    'Antigravity 2.43.1 无 Message input aria-label 时，应通过 agent-input-box 读到实时执行态'
+  );
+  ad.dispose();
+});

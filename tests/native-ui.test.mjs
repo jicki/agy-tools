@@ -6128,3 +6128,75 @@ test('densityStyle enhances selected sidebar conversation row with light/dark ic
   p.context.__agyPowertools.dispose();
   assert.equal(p.document.documentElement.hasAttribute('data-agy-keep-outline'), false);
 });
+
+test('Swarm UI resilience: lazily subscribes router after delayed mount, avoids bogus _view state fetches, and clears imeComposing on iframe blur', async () => {
+  const p = page(true);
+  p.context.location = { pathname: '/c/_view:eyJ2Ijoic3dhcm0ifQ', search: '' };
+  const windowListeners = new Map();
+  p.context.window = {
+    addEventListener(ev, fn) {
+      if (!windowListeners.has(ev)) windowListeners.set(ev, []);
+      windowListeners.get(ev).push(fn);
+    },
+    removeEventListener() {}
+  };
+  const timers = [];
+  p.context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+  let observerCb = null;
+  p.context.MutationObserver = class {
+    constructor(cb) { observerCb = cb; }
+    observe() {}
+    disconnect() {}
+  };
+  let routerReady = false;
+  const routerSubs = new Map();
+  const fakeRouter = {
+    subscribe(event, fn) {
+      routerSubs.set(event, fn);
+      return () => { routerSubs.delete(event); };
+    }
+  };
+  p.context.__agyNativeAdapter.router = () => (routerReady ? fakeRouter : undefined);
+  const stateReqs = [];
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    if (req.method === 'state') stateReqs.push(req.conversationId);
+    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, req.method === 'settings.get' ? { enabled: true } : { conversationId: req.conversationId }));
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(stateReqs, [], '/c/_view:... 路由不应误把 _view 当会话 ID 请求 state');
+  assert.equal(routerSubs.size, 0, '初始化时 router 未就绪');
+
+  // Router mounts later; next DOM mutation triggers mount() and lazily binds navigation listeners
+  routerReady = true;
+  const timersBefore = timers.length;
+  observerCb([{ target: { closest: () => null } }]);
+  assert.ok(timers.length > timersBefore);
+  timers.at(-1).fn();
+  assert.equal(routerSubs.has('onBeforeNavigate'), true, 'router 延迟就绪后应在 mount 中补绑 onBeforeNavigate');
+  assert.equal(routerSubs.has('onResolved'), true, 'router 延迟就绪后应在 mount 中补绑 onResolved');
+
+  // Active IME composition followed by focus moving into a cross-origin Swarm iframe (window blur) must clear imeComposing and flush deferred mount
+  const compStart = p.callbacks.get('compositionstart')?.[0];
+  const winBlur = windowListeners.get('blur')?.[0];
+  assert.ok(compStart && winBlur);
+  const countBeforeIme = timers.length;
+  compStart();
+  observerCb([{ target: { closest: () => null } }]);
+  assert.equal(timers.length, countBeforeIme, '输入法组合期间延后 mount');
+  winBlur();
+  assert.ok(timers.length > countBeforeIme, '焦点切入跨域 Swarm iframe 触发 blur 后应解除 imeComposing 并补齐延后的 mount');
+
+  // Switching to split pane with focused conversation resolves the focused conversation ID
+  p.context.location.pathname = '/c/conv-left+conv-right';
+  p.context.location.search = '?focused=conv-right';
+  routerSubs.get('onResolved')();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(stateReqs, ['conv-right']);
+
+  p.context.__agyPowertools.dispose();
+  assert.equal(routerSubs.size, 0);
+});
